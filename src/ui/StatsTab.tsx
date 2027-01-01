@@ -12,7 +12,7 @@ import {
   getWeeklyBarData,
 } from '../logic/stats';
 import { triggerHaptic } from '../native/bridge';
-import type { Habit, LogsByDate } from '../types';
+import type { Habit, LogsByDate, TaskItem } from '../types';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -23,6 +23,7 @@ import { SegmentedControl } from './IosControls';
 
 interface StatsTabProps {
   habits: Habit[];
+  tasks: TaskItem[];
   logs: LogsByDate;
   asOfDateKey: string;
   todayKey: string;
@@ -36,6 +37,7 @@ const WEEKDAY_ROWS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 export const StatsTab: React.FC<StatsTabProps> = ({
   habits,
+  tasks,
   logs,
   asOfDateKey,
   todayKey,
@@ -59,6 +61,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
     [habits, logs, asOfDateKey],
   );
   const totalFocusMinutes = useMemo(() => getTotalFocusMinutes(logs), [logs]);
+  const tasksDone = tasks.filter((t) => t.done).length;
 
   const selectedCell =
     report.heatmap.cells.find((c) => c.dateKey === selectedCellKey && !c.isFuture) ??
@@ -90,17 +93,11 @@ export const StatsTab: React.FC<StatsTabProps> = ({
 
       {subTab === 'overview' && (
         <>
-          {/* 2x2 Hero Metric Tiles */}
           <div className="stats-grid-2">
             <div className="stat-card">
               <span className="stat-label">Streak</span>
               <span className="stat-value mono">{report.currentStreak}d</span>
-              <span className="stat-sub">Low protects streak</span>
-            </div>
-            <div className="stat-card">
-              <span className="stat-label">Best</span>
-              <span className="stat-value mono">{report.bestStreak}d</span>
-              <span className="stat-sub">{report.activeDays} active days</span>
+              <span className="stat-sub">Best {report.bestStreak}d</span>
             </div>
             <div className="stat-card">
               <div className="stat-card-top">
@@ -121,15 +118,21 @@ export const StatsTab: React.FC<StatsTabProps> = ({
               <span className="stat-value is-sm mono">
                 {formatFocusTotal(totalFocusMinutes)}
               </span>
-              <span className="stat-sub">{report.totalCompletions} logged total</span>
+              <span className="stat-sub">{report.activeDays} active days</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Tasks Done</span>
+              <span className="stat-value is-sm mono">
+                {tasksDone}/{tasks.length}
+              </span>
+              <span className="stat-sub">{report.totalCompletions} habit logs</span>
             </div>
           </div>
 
-          {/* Mon–Sun Vertical Bar Chart (tappable to jump to day!) */}
           <section className="card-panel">
             <div className="panel-head">
               <span className="panel-title">This Week</span>
-              <span className="panel-meta mono">Tap bar to open</span>
+              <span className="panel-meta">Tap bar to open</span>
             </div>
 
             <div className="week-chart">
@@ -164,7 +167,6 @@ export const StatsTab: React.FC<StatsTabProps> = ({
             </div>
           </section>
 
-          {/* 30-Day Outcome Split */}
           <section className="card-panel">
             <div className="panel-head">
               <span className="panel-title">30-Day Split</span>
@@ -218,7 +220,6 @@ export const StatsTab: React.FC<StatsTabProps> = ({
 
       {subTab === 'trends' && (
         <>
-          {/* Mon–Sun Aligned 12-Week Heatmap */}
           <section className="card-panel">
             <div className="panel-head">
               <span className="panel-title">12-Week Heatmap</span>
@@ -298,13 +299,12 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   }}
                 >
                   Open Day
-                  <ChevronRightIcon size={12} />
+                  <ChevronRightIcon size={14} />
                 </button>
               )}
             </div>
           </section>
 
-          {/* 30-Day Window Adherence */}
           <section className="card-panel">
             <div className="panel-head">
               <span className="panel-title">Block Adherence</span>
@@ -338,8 +338,8 @@ export const StatsTab: React.FC<StatsTabProps> = ({
       {subTab === 'habits' && (
         <section className="inset-group">
           <div className="inset-section-head">
-            <span className="panel-title">Focus Breakdown</span>
-            <span className="panel-meta mono">Weakest first</span>
+            <span className="panel-title">Weakest First</span>
+            <span className="panel-meta mono">30-day score</span>
           </div>
 
           {report.habitBreakdown.map((item) => {
@@ -358,7 +358,7 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   aria-expanded={isOpen}
                 >
                   <span className="habit-icon-badge is-sm">
-                    <HabitGlyph icon={resolveHabitIcon(item.habit)} size={14} />
+                    <HabitGlyph icon={resolveHabitIcon(item.habit)} size={16} />
                   </span>
                   <div className="breakdown-center">
                     <span className="breakdown-name">{item.habit.title}</span>
@@ -374,51 +374,53 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                   <span className="habit-stat-pct mono">{item.percent30d}%</span>
                   <span className="habit-stat-streak mono">{item.streak}d</span>
                   <ChevronDownIcon
-                    size={15}
+                    size={16}
                     className={`chevron-icon${isOpen ? ' is-open' : ''}`}
                   />
                 </button>
 
-                {isOpen && (
-                  <div className="habit-stat-detail-wrap">
-                    <div className="habit-stat-detail">
-                      <div className="mini-stat-box">
-                        <span className="mini-stat-label">30d Score</span>
-                        <span className="mini-stat-val mono">
-                          {item.completed30d}/{item.scheduled30d}
-                        </span>
+                <div className={`accordion-wrap${isOpen ? ' is-open' : ''}`}>
+                  <div className="accordion-inner">
+                    <div className="habit-stat-detail-wrap">
+                      <div className="habit-stat-detail">
+                        <div className="mini-stat-box">
+                          <span className="mini-stat-label">Score</span>
+                          <span className="mini-stat-val mono">
+                            {item.completed30d}/{item.scheduled30d}
+                          </span>
+                        </div>
+                        <div className="mini-stat-box">
+                          <span className="mini-stat-label">Done / Low</span>
+                          <span className="mini-stat-val mono">
+                            {item.done30d} / {item.low30d}
+                          </span>
+                        </div>
+                        <div className="mini-stat-box">
+                          <span className="mini-stat-label">Focus</span>
+                          <span className="mini-stat-val mono">
+                            {formatFocusTotal(item.focusMinutes30d ?? 0)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mini-stat-box">
-                        <span className="mini-stat-label">Done / Low</span>
-                        <span className="mini-stat-val mono">
-                          {item.done30d} / {item.low30d}
+                      <div className="habit-stat-footer">
+                        <span className="mono muted-copy">
+                          {formatCadenceLabel(item.habit.cadence)}
                         </span>
+                        <button
+                          type="button"
+                          className="jump-day-btn"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            onEditHabit(item.habit);
+                          }}
+                        >
+                          <EditIcon size={13} />
+                          Edit Habit
+                        </button>
                       </div>
-                      <div className="mini-stat-box">
-                        <span className="mini-stat-label">Focus</span>
-                        <span className="mini-stat-val mono">
-                          {formatFocusTotal(item.focusMinutes30d ?? 0)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="habit-stat-footer">
-                      <span className="mono muted-copy">
-                        {formatCadenceLabel(item.habit.cadence)}
-                      </span>
-                      <button
-                        type="button"
-                        className="jump-day-btn"
-                        onClick={() => {
-                          triggerHaptic('light');
-                          onEditHabit(item.habit);
-                        }}
-                      >
-                        <EditIcon size={12} />
-                        Edit Habit
-                      </button>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
             );
           })}

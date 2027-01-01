@@ -5,12 +5,15 @@ import {
   cycleHabitCount,
   formatFriendlyDate,
   getDayCompletionStats,
+  getEntry,
+  getStepsForDate,
   moveHabitWithinWindow,
   setBatchLowStatus,
   setEntryStatus,
+  toggleHabitStep,
   toLocalDateKey,
 } from './logic/habits';
-import { getActiveBlockStatus } from './logic/schedule';
+import { formatClock12, getActiveBlockStatus } from './logic/schedule';
 import {
   syncDailyReminders,
   syncStatusBarDark,
@@ -24,6 +27,8 @@ import type {
   HabitStoreState,
   ScheduleSettings,
   TabId,
+  TaskItem,
+  TaskPriority,
   WindowId,
 } from './types';
 import { FocusTimerModal } from './ui/FocusTimerModal';
@@ -33,6 +38,7 @@ import {
   RoutineIcon,
   SettingsIcon,
   StatsIcon,
+  TasksIcon,
   TodayIcon,
 } from './ui/icons';
 import { DynamicIslandPill, ProgressRing } from './ui/IosControls';
@@ -40,10 +46,13 @@ import { QuickAddSheet } from './ui/QuickAddSheet';
 import { RoutineTab } from './ui/RoutineTab';
 import { SettingsSheet } from './ui/SettingsSheet';
 import { StatsTab } from './ui/StatsTab';
+import { TaskEditorSheet } from './ui/TaskEditorSheet';
+import { TasksTab } from './ui/TasksTab';
 import { TodayTab } from './ui/TodayTab';
 
 const TAB_TITLES: Record<TabId, string> = {
   today: 'Today',
+  tasks: 'Tasks',
   stats: 'Stats',
   routine: 'Routine',
 };
@@ -55,11 +64,13 @@ export const App: React.FC = () => {
   const todayKey = toLocalDateKey(now);
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
 
-  // Persistent Focus Session (powers full-screen timer + Dynamic Island pill)
   const [focusSession, setFocusSession] = useState<FocusSession | null>(null);
-  const [editorState, setEditorState] = useState<{
+  const [habitEditor, setHabitEditor] = useState<{
     habit: Habit | null;
     defaultWindow: WindowId;
+  } | null>(null);
+  const [taskEditor, setTaskEditor] = useState<{
+    task: TaskItem | null;
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -86,18 +97,14 @@ export const App: React.FC = () => {
   }, [store]);
 
   useEffect(() => {
-    void syncDailyReminders(store.habits, store.schedule);
-  }, [store.habits, store.schedule]);
+    void syncDailyReminders(store.habits, store.schedule, store.tasks);
+  }, [store.habits, store.schedule, store.tasks]);
 
-  // Keep schedule clock crisp every 30s.
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setNow(new Date());
-    }, 30_000);
+    const id = window.setInterval(() => setNow(new Date()), 25_000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Lock-screen accurate wall-clock ticker for active Focus Session.
   useEffect(() => {
     if (!focusSession?.isRunning || !focusSession.endAtMs) return;
     const id = window.setInterval(() => {
@@ -122,7 +129,7 @@ export const App: React.FC = () => {
           elapsedSeconds: Math.max(0, prev.totalSeconds - remaining),
         };
       });
-    }, 450);
+    }, 400);
     return () => window.clearInterval(id);
   }, [focusSession?.isRunning, focusSession?.endAtMs]);
 
@@ -137,6 +144,11 @@ export const App: React.FC = () => {
     [store.habits, store.logs, selectedDateKey],
   );
 
+  const todayShiftMinutes = store.scheduleShiftsByDate[todayKey] ?? 0;
+  const openTasksCount = store.tasks.filter(
+    (t) => !t.done && t.dateKey <= todayKey,
+  ).length;
+
   const handleSetStatus = (habit: Habit, status: CompletionStatus) => {
     setStore((prev) => ({
       ...prev,
@@ -145,6 +157,19 @@ export const App: React.FC = () => {
         selectedDateKey,
         habit,
         status,
+        new Date().toISOString(),
+      ),
+    }));
+  };
+
+  const handleToggleHabitStep = (habit: Habit, stepId: string) => {
+    setStore((prev) => ({
+      ...prev,
+      logs: toggleHabitStep(
+        prev.logs,
+        selectedDateKey,
+        habit,
+        stepId,
         new Date().toISOString(),
       ),
     }));
@@ -183,7 +208,7 @@ export const App: React.FC = () => {
         ? [...prev.habits, habit]
         : prev.habits.map((h) => (h.id === habit.id ? habit : h)),
     }));
-    setEditorState(null);
+    setHabitEditor(null);
     showToast(isNew ? `Added "${habit.title}"` : `Saved "${habit.title}"`);
   };
 
@@ -210,6 +235,10 @@ export const App: React.FC = () => {
         title: `${habit.title} (Copy)`,
         cadence: [...habit.cadence],
         badges: habit.badges?.map((b) => ({ ...b, weekdays: [...b.weekdays] })),
+        steps: habit.steps?.map((s) => ({
+          ...s,
+          ...(s.weekdays ? { weekdays: [...s.weekdays] } : {}),
+        })),
       };
       const idx = prev.habits.findIndex((h) => h.id === habit.id);
       const nextHabits = [...prev.habits];
@@ -230,19 +259,120 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateSchedule = (nextSchedule: ScheduleSettings) => {
+    setStore((prev) => ({ ...prev, schedule: nextSchedule }));
+  };
+
+  const handleShiftToday = () => {
+    setStore((prev) => {
+      const current = prev.scheduleShiftsByDate[todayKey] ?? 0;
+      const next = Math.min(120, current + 15);
+      showToast(`Schedule shifted +${next}m`);
+      return {
+        ...prev,
+        scheduleShiftsByDate: { ...prev.scheduleShiftsByDate, [todayKey]: next },
+      };
+    });
+  };
+
+  const handleResetShift = () => {
+    setStore((prev) => {
+      const nextMap = { ...prev.scheduleShiftsByDate };
+      delete nextMap[todayKey];
+      showToast('Back to original timetable');
+      return { ...prev, scheduleShiftsByDate: nextMap };
+    });
+  };
+
+  // Task handlers
+  const handleQuickAddTask = (title: string, priority: TaskPriority) => {
+    const task: TaskItem = {
+      id: `task_${Date.now()}`,
+      title,
+      dateKey: selectedDateKey,
+      durationMinutes: 25,
+      priority,
+      done: false,
+      subtasks: [],
+      createdAt: new Date().toISOString(),
+    };
+    setStore((prev) => ({ ...prev, tasks: [task, ...prev.tasks] }));
+    showToast(`Added "${title}"`);
+  };
+
+  const handleSaveTask = (task: TaskItem, isNew: boolean) => {
     setStore((prev) => ({
       ...prev,
-      schedule: nextSchedule,
+      tasks: isNew
+        ? [task, ...prev.tasks]
+        : prev.tasks.map((t) => (t.id === task.id ? task : t)),
+    }));
+    setTaskEditor(null);
+    showToast(isNew ? `Scheduled "${task.title}"` : `Updated "${task.title}"`);
+  };
+
+  const handleToggleTask = (task: TaskItem) => {
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === task.id ? { ...t, done: !t.done } : t,
+      ),
     }));
   };
 
+  const handleToggleTaskSubtask = (taskId: string, subtaskId: string) => {
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const nextSubs = t.subtasks.map((s) =>
+          s.id === subtaskId ? { ...s, done: !s.done } : s,
+        );
+        const allDone = nextSubs.length > 0 && nextSubs.every((s) => s.done);
+        return { ...t, subtasks: nextSubs, done: allDone };
+      }),
+    }));
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.filter((t) => t.id !== taskId),
+    }));
+    showToast('Task removed');
+  };
+
   const startHabitTimer = (habit: Habit) => {
-    const mins = Math.max(1, habit.timerMinutes ?? 25);
+    const mins = Math.max(1, habit.timerMinutes ?? habit.durationMinutes ?? 25);
     const totalSeconds = mins * 60;
+    const entry = getEntry(store.logs, selectedDateKey, habit.id);
+    const doneSet = new Set(entry.completedStepIds ?? []);
+    const nextStep = getStepsForDate(habit, selectedDateKey).find(
+      (s) => !doneSet.has(s.id),
+    );
     setFocusSession({
       habitId: habit.id,
+      taskId: null,
       title: habit.title,
-      subtitle: habit.normalTarget,
+      subtitle: habit.shortHint ?? habit.normalTarget,
+      activeStepLabel: nextStep?.label,
+      totalSeconds,
+      remainingSeconds: totalSeconds,
+      isRunning: true,
+      endAtMs: Date.now() + totalSeconds * 1000,
+      elapsedSeconds: 0,
+      isExpanded: true,
+    });
+  };
+
+  const startTaskTimer = (task: TaskItem) => {
+    const totalSeconds = Math.max(1, task.durationMinutes) * 60;
+    const nextSub = task.subtasks.find((s) => !s.done);
+    setFocusSession({
+      habitId: null,
+      taskId: task.id,
+      title: task.title,
+      subtitle: task.notes ?? `${task.durationMinutes}m task session`,
+      activeStepLabel: nextSub?.label,
       totalSeconds,
       remainingSeconds: totalSeconds,
       isRunning: true,
@@ -256,6 +386,7 @@ export const App: React.FC = () => {
     const totalSeconds = Math.max(1, minutes) * 60;
     setFocusSession({
       habitId: null,
+      taskId: null,
       title: 'Deep Focus',
       subtitle: `${minutes}m distraction-free session`,
       totalSeconds,
@@ -291,46 +422,6 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleSelectTimerPreset = (minutes: number) => {
-    const totalSeconds = minutes * 60;
-    setFocusSession((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        totalSeconds,
-        remainingSeconds: totalSeconds,
-        elapsedSeconds: 0,
-        endAtMs: prev.isRunning ? Date.now() + totalSeconds * 1000 : null,
-      };
-    });
-  };
-
-  const handleTimerAddFive = () => {
-    setFocusSession((prev) => {
-      if (!prev) return null;
-      const nextRem = prev.remainingSeconds + 300;
-      return {
-        ...prev,
-        totalSeconds: prev.totalSeconds + 300,
-        remainingSeconds: nextRem,
-        endAtMs: prev.isRunning ? Date.now() + nextRem * 1000 : null,
-      };
-    });
-  };
-
-  const handleTimerReset = () => {
-    setFocusSession((prev) => {
-      if (!prev) return null;
-      return {
-        ...prev,
-        remainingSeconds: prev.totalSeconds,
-        elapsedSeconds: 0,
-        isRunning: false,
-        endAtMs: null,
-      };
-    });
-  };
-
   const handleTimerComplete = (status: CompletionStatus) => {
     if (!focusSession) return;
     const elapsedSec = Math.max(
@@ -357,12 +448,18 @@ export const App: React.FC = () => {
       showToast(
         loggedMins > 0
           ? `Logged ${loggedMins}m · ${focusSession.title}`
-          : `${status === 'low' ? 'Low logged' : 'Completed'} · ${focusSession.title}`,
+          : `Completed · ${focusSession.title}`,
       );
+    } else if (focusSession.taskId) {
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === focusSession.taskId ? { ...t, done: true } : t,
+        ),
+      }));
+      showToast(`Finished task · ${focusSession.title}`);
     } else {
-      showToast(
-        loggedMins > 0 ? `Focused ${loggedMins}m` : 'Focus session finished',
-      );
+      showToast(loggedMins > 0 ? `Focused ${loggedMins}m` : 'Session finished');
     }
 
     setFocusSession(null);
@@ -377,30 +474,27 @@ export const App: React.FC = () => {
     }, 60);
   };
 
-  const handleJumpToDate = (dateKey: string) => {
-    setSelectedDateKey(dateKey);
-    setActiveTab('today');
-  };
-
   const handleSwitchTab = (tab: TabId) => {
     if (tab === activeTab) return;
     triggerHaptic('light');
     setActiveTab(tab);
   };
 
+  const liveClockLabel = formatClock12(now.getHours() * 60 + now.getMinutes());
   const headerKicker =
     activeTab === 'today'
-      ? formatFriendlyDate(selectedDateKey)
-      : activeTab === 'stats'
-        ? 'Consistency & Focus'
-        : `${store.habits.filter((h) => h.enabled !== false).length} active habits`;
+      ? `${formatFriendlyDate(selectedDateKey)} · ${liveClockLabel}`
+      : activeTab === 'tasks'
+        ? `${openTasksCount} pending · Integrated with Today`
+        : activeTab === 'stats'
+          ? 'Consistency, Focus & Tasks'
+          : `${store.habits.filter((h) => h.enabled !== false).length} balanced habits`;
 
   return (
     <div className="app-viewport">
       <div className="grain-overlay" aria-hidden="true" />
 
       <div className="phone-shell">
-        {/* Dynamic Island Live Focus Pill (persists across every tab) */}
         {focusSession && !focusSession.isExpanded && (
           <DynamicIslandPill
             session={focusSession}
@@ -411,7 +505,6 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* iOS Large Title Header */}
         <header className="ios-header">
           <div className="ios-header-left">
             <span className="ios-header-kicker">{headerKicker}</span>
@@ -422,8 +515,8 @@ export const App: React.FC = () => {
             {activeTab === 'today' && (
               <ProgressRing
                 percent={dayStats.percent}
-                size={44}
-                stroke={3.2}
+                size={52}
+                stroke={4}
                 label={`${dayStats.percent}%`}
               />
             )}
@@ -436,7 +529,7 @@ export const App: React.FC = () => {
               }}
               aria-label="Open settings and backup"
             >
-              <SettingsIcon size={18} />
+              <SettingsIcon size={20} />
             </button>
           </div>
         </header>
@@ -445,33 +538,62 @@ export const App: React.FC = () => {
           {activeTab === 'today' && (
             <TodayTab
               habits={store.habits}
+              tasks={store.tasks}
               logs={store.logs}
               schedule={store.schedule}
               blockStatus={blockStatus}
+              now={now}
               selectedDateKey={selectedDateKey}
               todayKey={todayKey}
+              shiftMinutes={todayShiftMinutes}
               activeFocusHabitId={focusSession?.habitId ?? null}
               onSelectDate={setSelectedDateKey}
               onSetStatus={handleSetStatus}
+              onToggleStep={handleToggleHabitStep}
               onBatchLow={handleBatchLow}
               onCycleCount={handleCycleCount}
               onOpenTimer={startHabitTimer}
               onEditHabit={(habit) =>
-                setEditorState({ habit, defaultWindow: habit.window })
+                setHabitEditor({ habit, defaultWindow: habit.window })
               }
+              onToggleTask={handleToggleTask}
+              onToggleTaskSubtask={handleToggleTaskSubtask}
+              onEditTask={(task) => setTaskEditor({ task })}
+              onStartTaskTimer={startTaskTimer}
+              onShiftDay={handleShiftToday}
+              onResetShift={handleResetShift}
               onOpenSchedule={handleOpenSchedule}
+            />
+          )}
+
+          {activeTab === 'tasks' && (
+            <TasksTab
+              tasks={store.tasks}
+              todayKey={todayKey}
+              selectedDateKey={selectedDateKey}
+              onQuickAddTask={handleQuickAddTask}
+              onToggleTask={handleToggleTask}
+              onToggleSubtask={handleToggleTaskSubtask}
+              onEditTask={(task) => setTaskEditor({ task })}
+              onDeleteTask={handleDeleteTask}
+              onStartTaskTimer={startTaskTimer}
+              onOpenFullEditor={() => setTaskEditor({ task: null })}
             />
           )}
 
           {activeTab === 'stats' && (
             <StatsTab
               habits={store.habits}
+              tasks={store.tasks}
               logs={store.logs}
               asOfDateKey={selectedDateKey}
               todayKey={todayKey}
-              onJumpToDate={handleJumpToDate}
+              onJumpToDate={(dateKey) => {
+                setSelectedDateKey(dateKey);
+                setActiveTab('today');
+              }}
               onEditHabit={(habit) =>
-                setEditorState({ habit, defaultWindow: habit.window })
+                setHabitEditor({ habit, defaultWindow: habit.window })
               }
             />
           )}
@@ -480,13 +602,13 @@ export const App: React.FC = () => {
             <RoutineTab
               state={store}
               onCreateHabit={(defaultWindow) =>
-                setEditorState({
+                setHabitEditor({
                   habit: null,
                   defaultWindow: defaultWindow ?? blockStatus.activeWindow,
                 })
               }
               onEditHabit={(habit) =>
-                setEditorState({ habit, defaultWindow: habit.window })
+                setHabitEditor({ habit, defaultWindow: habit.window })
               }
               onDeleteHabit={handleDeleteHabit}
               onMoveHabit={handleMoveHabit}
@@ -498,14 +620,13 @@ export const App: React.FC = () => {
           )}
         </main>
 
-        {/* Toast Feedback Pill */}
         {toast && (
           <div className="toast-pill" role="status">
             {toast}
           </div>
         )}
 
-        {/* Detached iOS 18 Floating Dock + Circular Quick-Add FAB */}
+        {/* 4-Tab Floating Pill Dock + Circular + Quick-Add FAB */}
         <div className="dock-wrap">
           <div className="dock-cluster">
             <nav className="bottom-dock" aria-label="Main navigation">
@@ -515,8 +636,17 @@ export const App: React.FC = () => {
                 onClick={() => handleSwitchTab('today')}
                 aria-current={activeTab === 'today' ? 'page' : undefined}
               >
-                <TodayIcon size={19} />
+                <TodayIcon size={21} />
                 <span>Today</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${activeTab === 'tasks' ? ' is-active' : ''}`}
+                onClick={() => handleSwitchTab('tasks')}
+                aria-current={activeTab === 'tasks' ? 'page' : undefined}
+              >
+                <TasksIcon size={21} />
+                <span>Tasks</span>
               </button>
               <button
                 type="button"
@@ -524,7 +654,7 @@ export const App: React.FC = () => {
                 onClick={() => handleSwitchTab('stats')}
                 aria-current={activeTab === 'stats' ? 'page' : undefined}
               >
-                <StatsIcon size={19} />
+                <StatsIcon size={21} />
                 <span>Stats</span>
               </button>
               <button
@@ -533,7 +663,7 @@ export const App: React.FC = () => {
                 onClick={() => handleSwitchTab('routine')}
                 aria-current={activeTab === 'routine' ? 'page' : undefined}
               >
-                <RoutineIcon size={19} />
+                <RoutineIcon size={21} />
                 <span>Routine</span>
               </button>
             </nav>
@@ -547,19 +677,54 @@ export const App: React.FC = () => {
               }}
               aria-label="Quick actions"
             >
-              <PlusIcon size={22} />
+              <PlusIcon size={24} />
             </button>
           </div>
         </div>
 
-        {/* Full-Screen Focus Timer Modal */}
         {focusSession && focusSession.isExpanded && (
           <FocusTimerModal
             session={focusSession}
             onToggleRun={handleToggleTimerRun}
-            onSelectPreset={handleSelectTimerPreset}
-            onAddFive={handleTimerAddFive}
-            onReset={handleTimerReset}
+            onSelectPreset={(mins) => {
+              const totalSeconds = mins * 60;
+              setFocusSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      totalSeconds,
+                      remainingSeconds: totalSeconds,
+                      elapsedSeconds: 0,
+                      endAtMs: prev.isRunning ? Date.now() + totalSeconds * 1000 : null,
+                    }
+                  : null,
+              );
+            }}
+            onAddFive={() => {
+              setFocusSession((prev) => {
+                if (!prev) return null;
+                const nextRem = prev.remainingSeconds + 300;
+                return {
+                  ...prev,
+                  totalSeconds: prev.totalSeconds + 300,
+                  remainingSeconds: nextRem,
+                  endAtMs: prev.isRunning ? Date.now() + nextRem * 1000 : null,
+                };
+              });
+            }}
+            onReset={() => {
+              setFocusSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      remainingSeconds: prev.totalSeconds,
+                      elapsedSeconds: 0,
+                      isRunning: false,
+                      endAtMs: null,
+                    }
+                  : null,
+              );
+            }}
             onMinimize={() =>
               setFocusSession((prev) => (prev ? { ...prev, isExpanded: false } : null))
             }
@@ -568,14 +733,17 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Quick Actions Sheet */}
         {quickAddOpen && (
           <QuickAddSheet
-            habits={store.habits}
             missedCount={blockStatus.totalMissedPendingCount}
+            shiftMinutes={todayShiftMinutes}
+            onCreateTask={() => {
+              setQuickAddOpen(false);
+              setTaskEditor({ task: null });
+            }}
             onCreateHabit={() => {
               setQuickAddOpen(false);
-              setEditorState({
+              setHabitEditor({
                 habit: null,
                 defaultWindow: blockStatus.activeWindow,
               });
@@ -584,9 +752,9 @@ export const App: React.FC = () => {
               setQuickAddOpen(false);
               startQuickTimer(mins);
             }}
-            onStartHabitFocus={(habit) => {
+            onShiftDay={() => {
               setQuickAddOpen(false);
-              startHabitTimer(habit);
+              handleShiftToday();
             }}
             onCatchUpLow={() => {
               setQuickAddOpen(false);
@@ -598,18 +766,26 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Habit Editor Sheet (shared across Today, Stats, Routine & Quick Add) */}
-        {editorState && (
+        {habitEditor && (
           <HabitEditorSheet
-            existingHabit={editorState.habit}
+            existingHabit={habitEditor.habit}
             allHabits={store.habits}
-            defaultWindow={editorState.defaultWindow}
+            defaultWindow={habitEditor.defaultWindow}
             onSave={handleSaveHabit}
-            onClose={() => setEditorState(null)}
+            onClose={() => setHabitEditor(null)}
           />
         )}
 
-        {/* Global Settings & Backup Sheet */}
+        {taskEditor && (
+          <TaskEditorSheet
+            existingTask={taskEditor.task}
+            defaultDateKey={selectedDateKey}
+            onSave={handleSaveTask}
+            onDelete={handleDeleteTask}
+            onClose={() => setTaskEditor(null)}
+          />
+        )}
+
         {settingsOpen && (
           <SettingsSheet
             state={store}

@@ -51,7 +51,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     if (res.ok) {
       setFeedback(
         res.mode === 'native'
-          ? 'Test notification scheduled (fires in 2s).'
+          ? 'Test notification fires in 2 seconds.'
           : 'Browser notification sent.',
       );
     } else if (res.mode === 'denied') {
@@ -87,7 +87,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         setFeedback('Shared backup JSON.');
         return;
       } catch {
-        // User canceled share or unsupported payload — fall back to download.
+        // Fallback to download.
       }
     }
     handleDownloadJson();
@@ -121,9 +121,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     onReplaceState(result.state);
     triggerHaptic('success');
     onToast(
-      `Restored ${result.state.habits.length} habits · ${
-        Object.keys(result.state.logs).length
-      } days`,
+      `Restored ${result.state.habits.length} habits · ${result.state.tasks.length} tasks`,
     );
     onClose();
   };
@@ -159,7 +157,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             onClick={onClose}
             aria-label="Close settings"
           >
-            <CloseIcon size={18} />
+            <CloseIcon size={19} />
           </button>
         </div>
 
@@ -193,7 +191,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             <div>
               <div className="switch-row-title">Daily Reminders</div>
               <div className="switch-row-sub">
-                Block start &amp; custom habit alerts
+                Block starts, habits &amp; scheduled tasks
               </div>
             </div>
             <IosSwitch
@@ -212,7 +210,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             className="inset-action-row"
             onClick={() => void handleTestAlert()}
           >
-            <BellIcon size={16} />
+            <BellIcon size={17} />
             <span>Send Test Notification</span>
           </button>
         </div>
@@ -221,15 +219,15 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           <span className="field-label">Backup &amp; Restore</span>
           <div className="data-actions-grid">
             <button type="button" className="btn-secondary" onClick={() => void handleShareJson()}>
-              <ShareIcon size={15} />
+              <ShareIcon size={16} />
               Share
             </button>
             <button type="button" className="btn-secondary" onClick={() => void handleCopyJson()}>
-              <CopyIcon size={15} />
+              <CopyIcon size={16} />
               Copy JSON
             </button>
             <button type="button" className="btn-secondary" onClick={handleDownloadJson}>
-              <DownloadIcon size={15} />
+              <DownloadIcon size={16} />
               Save File
             </button>
             <button
@@ -237,7 +235,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
               className="btn-secondary"
               onClick={() => fileInputRef.current?.click()}
             >
-              <UploadIcon size={15} />
+              <UploadIcon size={16} />
               Import File
             </button>
           </div>
@@ -254,10 +252,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             <div className="field-group">
               <textarea
                 className="field-textarea mono"
-                style={{ minHeight: 110, fontSize: 11.5 }}
+                style={{ minHeight: 110, fontSize: 12.5 }}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
-                placeholder='{"schemaVersion": 2, ...}'
+                placeholder='{"schemaVersion": 3, ...}'
               />
               <button
                 type="button"
@@ -284,13 +282,13 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
             className="btn-ghost"
             onClick={() => setConfirmReset(true)}
           >
-            <ResetIcon size={14} />
+            <ResetIcon size={15} />
             Reset to Defaults
           </button>
         ) : (
           <div className="confirm-bar">
             <span className="confirm-copy">
-              Restore the 15 default habits, default schedule, and clear logs?
+              Restore the 23-habit balanced schedule and clear all saved logs &amp; tasks?
             </span>
             <div className="confirm-actions">
               <button
@@ -307,7 +305,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   triggerHaptic('medium');
                   onResetDefaults();
                   setConfirmReset(false);
-                  onToast('Reset to defaults');
+                  onToast('Reset to balanced defaults');
                   onClose();
                 }}
               >

@@ -22,7 +22,7 @@ interface FocusTimerModalProps {
   onComplete: (status: CompletionStatus) => void;
 }
 
-const RING_R = 114;
+const RING_R = 118;
 const RING_C = 2 * Math.PI * RING_R;
 const PRESETS = [15, 25, 45, 60, 90];
 
@@ -80,7 +80,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
             }}
             aria-label="Minimize timer to Dynamic Island"
           >
-            <ChevronDownIcon size={20} />
+            <ChevronDownIcon size={21} />
           </button>
 
           <span className="timer-kicker mono">
@@ -100,28 +100,28 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
             }}
             aria-label="Close and discard timer"
           >
-            <CloseIcon size={18} />
+            <CloseIcon size={19} />
           </button>
         </div>
 
         <div className="timer-center">
           <div className={`timer-ring-box${session.isRunning ? ' is-breathing' : ''}`}>
-            <svg className="timer-ring-svg" viewBox="0 0 264 264">
+            <svg className="timer-ring-svg" viewBox="0 0 272 272">
               <circle
-                cx="132"
-                cy="132"
+                cx="136"
+                cy="136"
                 r={RING_R}
                 fill="none"
-                stroke="rgba(255,255,255,0.09)"
-                strokeWidth="6"
+                stroke="rgba(255,255,255,0.1)"
+                strokeWidth="7"
               />
               <circle
-                cx="132"
-                cy="132"
+                cx="136"
+                cy="136"
                 r={RING_R}
                 fill="none"
                 stroke="#ffffff"
-                strokeWidth="6"
+                strokeWidth="7"
                 strokeLinecap="round"
                 strokeDasharray={RING_C}
                 strokeDashoffset={dashOffset}
@@ -135,7 +135,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
                 {formatClock(session.remainingSeconds)}
               </span>
               <span className="timer-elapsed mono">
-                {elapsedMin > 0 ? `${elapsedMin}m logged` : 'Keep screen locked safe'}
+                {elapsedMin > 0 ? `${elapsedMin}m elapsed` : 'Screen-lock accurate'}
               </span>
             </div>
           </div>
@@ -143,9 +143,14 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
           <div className="timer-heading">
             <div className="timer-title">{session.title}</div>
             <div className="timer-target">{session.subtitle}</div>
+            {session.activeStepLabel && (
+              <div className="timer-active-step">
+                Next step: {session.activeStepLabel}
+              </div>
+            )}
           </div>
 
-          <div className="timer-presets" role="group" aria-label="Focus duration presets">
+          <div className="timer-presets" role="group" aria-label="Focus presets">
             {PRESETS.map((mins) => (
               <button
                 key={mins}
@@ -175,12 +180,12 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
             >
               {session.isRunning ? (
                 <>
-                  <PauseIcon size={14} />
+                  <PauseIcon size={15} />
                   Pause
                 </>
               ) : (
                 <>
-                  <PlayIcon size={13} />
+                  <PlayIcon size={14} />
                   {isFinished ? 'Restart' : 'Resume'}
                 </>
               )}
@@ -205,8 +210,8 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
               onComplete('done');
             }}
           >
-            <CheckIcon size={17} />
-            {session.habitId ? 'Complete & Log' : 'Finish Session'}
+            <CheckIcon size={18} />
+            {session.habitId || session.taskId ? 'Complete & Log' : 'Finish Session'}
           </button>
 
           <div className="timer-bottom-links">
@@ -219,7 +224,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
                   onComplete('low');
                 }}
               >
-                <LowBoltIcon size={12} />
+                <LowBoltIcon size={14} />
                 Log Low (0.5)
               </button>
             )}
@@ -231,7 +236,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
                 onReset();
               }}
             >
-              <ResetIcon size={13} />
+              <ResetIcon size={14} />
               Reset
             </button>
           </div>

@@ -1,14 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   formatCadenceLabel,
+  getStepsForDate,
   resolveHabitIcon,
+  toLocalDateKey,
   WINDOWS,
 } from '../logic/habits';
-import {
-  computeWindowSlots,
-  formatClock12,
-  parseTimeToMinutes,
-} from '../logic/schedule';
+import { computeScheduledTimeline, computeWindowSlots } from '../logic/schedule';
 import { sendTestNotification, triggerHaptic } from '../native/bridge';
 import type { Habit, HabitStoreState, ScheduleSettings, WindowId } from '../types';
 import {
@@ -36,20 +34,17 @@ interface RoutineTabProps {
 }
 
 const RIBBON_SHADES: Record<WindowId, string> = {
-  morning: 'rgba(255,255,255,0.45)',
-  midday: 'rgba(255,255,255,0.22)',
-  afternoon: 'rgba(255,255,255,0.55)',
-  evening: 'rgba(255,255,255,0.82)',
-  night: 'rgba(255,255,255,0.32)',
+  morning: 'rgba(255,255,255,0.48)',
+  midday: 'rgba(255,255,255,0.24)',
+  afternoon: 'rgba(255,255,255,0.6)',
+  evening: 'rgba(255,255,255,0.88)',
+  night: 'rgba(255,255,255,0.34)',
 };
 
 function getRotationTags(habit: Habit): string[] {
   const tags: string[] = [];
   if (habit.badges) {
     for (const rule of habit.badges) tags.push(rule.label);
-  }
-  if (habit.id === 'home_workout' && !tags.includes('WORKOUT')) {
-    tags.push('WORKOUT');
   }
   return tags;
 }
@@ -66,12 +61,38 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
   onToast,
 }) => {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const todayKey = toLocalDateKey(new Date());
 
   const slots = useMemo(
     () => computeWindowSlots(state.schedule),
     [state.schedule],
   );
-  const awakeSpan = Math.max(1, slots[slots.length - 1].endMinutes - slots[0].startMinutes);
+  const planned = useMemo(
+    () =>
+      computeScheduledTimeline(
+        state.habits,
+        [],
+        state.schedule,
+        todayKey,
+        new Date(),
+        0,
+      ),
+    [state.habits, state.schedule, todayKey],
+  );
+  const plannedByHabitId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of planned.items) {
+      if (item.kind === 'habit' && item.habit) {
+        map.set(item.habit.id, item.rangeLabel);
+      }
+    }
+    return map;
+  }, [planned.items]);
+
+  const awakeSpan = Math.max(
+    1,
+    slots[slots.length - 1].endMinutes - slots[0].startMinutes,
+  );
 
   const handleScheduleChange = (
     key: keyof ScheduleSettings,
@@ -84,14 +105,18 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
   const handleTestNotification = async () => {
     triggerHaptic('light');
     const res = await sendTestNotification();
-    if (res.ok) onToast('Test alert sent');
-    else if (res.mode === 'denied') onToast('Enable notifications in Settings');
+    if (res.ok) onToast('Test notification sent');
+    else if (res.mode === 'denied') onToast('Allow notifications in Settings');
     else onToast('Alerts unavailable in browser preview');
   };
 
+  const coveredBlocks = WINDOWS.filter((w) =>
+    state.habits.some((h) => h.enabled !== false && h.window === w.id),
+  ).length;
+
   return (
     <div className="tab-panel">
-      {/* Auto Schedule Card */}
+      {/* Auto Schedule Anchor & Distribution Card */}
       <section className="card-panel" id="auto-schedule-card">
         <div className="panel-head">
           <span className="panel-title">Auto Schedule</span>
@@ -100,9 +125,13 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
             className="jump-day-btn"
             onClick={() => void handleTestNotification()}
           >
-            <BellIcon size={12} />
+            <BellIcon size={14} />
             Test Alert
           </button>
+        </div>
+
+        <div className="distribution-summary mono">
+          {coveredBlocks}/5 blocks balanced · {planned.items.length} habits scheduled today
         </div>
 
         <div className="day-ribbon-bar is-tall" aria-hidden="true">
@@ -120,7 +149,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
 
         <div className="schedule-inputs-grid">
           <label className="time-field">
-            <span className="field-label">Wake</span>
+            <span className="field-label">Wake Time</span>
             <input
               type="time"
               className="time-field-input"
@@ -129,7 +158,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
             />
           </label>
           <label className="time-field">
-            <span className="field-label">Sleep</span>
+            <span className="field-label">Sleep Time</span>
             <input
               type="time"
               className="time-field-input"
@@ -158,28 +187,37 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
         </div>
 
         <div className="slot-preview-list">
-          {slots.map((slot) => (
-            <div className="slot-preview-row" key={slot.id}>
-              <span className="slot-preview-name">{slot.label}</span>
-              <span className="slot-preview-time mono">{slot.rangeLabel}</span>
-            </div>
-          ))}
+          {slots.map((slot) => {
+            const count = state.habits.filter(
+              (h) => h.enabled !== false && h.window === slot.id,
+            ).length;
+            return (
+              <div className="slot-preview-row" key={slot.id}>
+                <span className="slot-preview-name">
+                  {slot.label} ({count})
+                </span>
+                <span className="slot-preview-time mono">{slot.rangeLabel}</span>
+              </div>
+            );
+          })}
         </div>
 
         <div className="switch-row is-compact">
           <div>
-            <div className="switch-row-title">Block Reminders</div>
-            <div className="switch-row-sub">Notify at each block &amp; habit alert</div>
+            <div className="switch-row-title">Smart Alerts</div>
+            <div className="switch-row-sub">
+              Block starts, habit alerts &amp; timed tasks
+            </div>
           </div>
           <IosSwitch
             checked={state.schedule.notificationsEnabled}
             onChange={(next) => handleScheduleChange('notificationsEnabled', next)}
-            ariaLabel="Block reminders"
+            ariaLabel="Smart alerts"
           />
         </div>
       </section>
 
-      {/* Window Habit Lists */}
+      {/* Window Habit Lists with exact computed time & step count */}
       {WINDOWS.map((win) => {
         const items = state.habits.filter((h) => h.window === win.id);
         const slot = slots.find((s) => s.id === win.id);
@@ -187,13 +225,10 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
         return (
           <section key={win.id} className="routine-window-block">
             <div className="routine-section-bar">
-              <div>
-                <span className="panel-title">{win.label}</span>
+              <div className="routine-section-left">
+                <span className="routine-section-title">{win.label}</span>
                 {slot && (
-                  <span className="routine-section-range mono">
-                    {' · '}
-                    {slot.startLabel}
-                  </span>
+                  <span className="routine-section-range mono">{slot.rangeLabel}</span>
                 )}
               </div>
               <button
@@ -205,7 +240,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                 }}
                 aria-label={`Add habit to ${win.label}`}
               >
-                <PlusIcon size={14} />
+                <PlusIcon size={17} />
               </button>
             </div>
 
@@ -214,6 +249,8 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                 {items.map((habit, idx) => {
                   const isEnabled = habit.enabled !== false;
                   const tags = getRotationTags(habit);
+                  const stepCount = getStepsForDate(habit, todayKey).length;
+                  const slotTime = plannedByHabitId.get(habit.id);
 
                   return (
                     <div
@@ -222,17 +259,14 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                     >
                       <div className="ios-routine-top">
                         <span className="habit-icon-badge is-sm">
-                          <HabitGlyph icon={resolveHabitIcon(habit)} size={14} />
+                          <HabitGlyph icon={resolveHabitIcon(habit)} size={16} />
                         </span>
                         <div className="routine-info">
                           <div className="routine-title">{habit.title}</div>
                           <div className="routine-sub mono">
                             {formatCadenceLabel(habit.cadence)}
-                            {habit.timerMinutes ? ` · ${habit.timerMinutes}m` : ''}
-                            {habit.targetCount ? ` · x${habit.targetCount}` : ''}
-                            {habit.reminderTime
-                              ? ` · ${formatClock12(parseTimeToMinutes(habit.reminderTime))}`
-                              : ''}
+                            {slotTime ? ` · ${slotTime}` : ''}
+                            {stepCount > 0 ? ` · ${stepCount} steps` : ''}
                           </div>
                           {(tags.length > 0 || habit.optional) && (
                             <div className="routine-badges-row">
@@ -266,7 +300,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                             }}
                             aria-label={`Move ${habit.title} up`}
                           >
-                            <ArrowUpIcon size={14} />
+                            <ArrowUpIcon size={16} />
                           </button>
                           <button
                             type="button"
@@ -278,7 +312,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                             }}
                             aria-label={`Move ${habit.title} down`}
                           >
-                            <ArrowDownIcon size={14} />
+                            <ArrowDownIcon size={16} />
                           </button>
                           <button
                             type="button"
@@ -290,7 +324,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                             }}
                             aria-label={`Duplicate ${habit.title}`}
                           >
-                            <CopyIcon size={13} />
+                            <CopyIcon size={15} />
                           </button>
                         </div>
 
@@ -304,7 +338,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                             }}
                             aria-label={`Edit ${habit.title}`}
                           >
-                            <EditIcon size={14} />
+                            <EditIcon size={16} />
                           </button>
                           {pendingDeleteId === habit.id ? (
                             <button
@@ -326,7 +360,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                               onClick={() => setPendingDeleteId(habit.id)}
                               aria-label={`Delete ${habit.title}`}
                             >
-                              <TrashIcon size={14} />
+                              <TrashIcon size={16} />
                             </button>
                           )}
                         </div>

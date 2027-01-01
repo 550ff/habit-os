@@ -3,14 +3,12 @@ import {
   getContextualBadges,
   getDayCompletionStats,
   getEntry,
-  getHabitsForDate,
   getHabitStreak,
-  getOrderedWindows,
   getWeekStripDays,
   resolveHabitIcon,
   shiftDateKey,
 } from '../logic/habits';
-import { computeWindowSlots, getWindowSlotMap } from '../logic/schedule';
+import { resolveScheduledTimeline } from '../logic/schedule';
 import { triggerHaptic } from '../native/bridge';
 import type {
   ActiveBlockStatus,
@@ -18,6 +16,7 @@ import type {
   Habit,
   LogsByDate,
   ScheduleSettings,
+  TaskItem,
   WindowId,
 } from '../types';
 import {
@@ -25,53 +24,78 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
+  EditIcon,
+  FastForwardIcon,
   HabitGlyph,
   LowBoltIcon,
+  PlayIcon,
+  TasksIcon,
 } from './icons';
 import { SegmentedControl, WeekStrip } from './IosControls';
+import { RightNowCard } from './RightNowCard';
 import { SwipeHabitRow } from './SwipeHabitRow';
 
 interface TodayTabProps {
   habits: Habit[];
+  tasks: TaskItem[];
   logs: LogsByDate;
   schedule: ScheduleSettings;
   blockStatus: ActiveBlockStatus;
+  now: Date;
   selectedDateKey: string;
   todayKey: string;
+  shiftMinutes: number;
   activeFocusHabitId: string | null;
   onSelectDate: (dateKey: string) => void;
   onSetStatus: (habit: Habit, status: CompletionStatus) => void;
+  onToggleStep: (habit: Habit, stepId: string) => void;
   onBatchLow: (habitIds: string[]) => void;
   onCycleCount: (habit: Habit) => void;
   onOpenTimer: (habit: Habit) => void;
   onEditHabit: (habit: Habit) => void;
+  onToggleTask: (task: TaskItem) => void;
+  onToggleTaskSubtask: (taskId: string, subtaskId: string) => void;
+  onEditTask: (task: TaskItem) => void;
+  onStartTaskTimer: (task: TaskItem) => void;
+  onShiftDay: () => void;
+  onResetShift: () => void;
   onOpenSchedule: () => void;
 }
 
-type TodayViewMode = 'timeline' | 'focus';
+type TodayViewMode = 'timeline' | 'pending';
 
-const SEGMENT_COLORS: Record<WindowId, string> = {
-  morning: 'rgba(255,255,255,0.22)',
-  midday: 'rgba(255,255,255,0.14)',
-  afternoon: 'rgba(255,255,255,0.26)',
-  evening: 'rgba(255,255,255,0.34)',
-  night: 'rgba(255,255,255,0.18)',
+const RIBBON_SHADES: Record<WindowId, string> = {
+  morning: 'rgba(255,255,255,0.28)',
+  midday: 'rgba(255,255,255,0.16)',
+  afternoon: 'rgba(255,255,255,0.34)',
+  evening: 'rgba(255,255,255,0.44)',
+  night: 'rgba(255,255,255,0.22)',
 };
 
 export const TodayTab: React.FC<TodayTabProps> = ({
   habits,
+  tasks,
   logs,
   schedule,
   blockStatus,
+  now,
   selectedDateKey,
   todayKey,
+  shiftMinutes,
   activeFocusHabitId,
   onSelectDate,
   onSetStatus,
+  onToggleStep,
   onBatchLow,
   onCycleCount,
   onOpenTimer,
   onEditHabit,
+  onToggleTask,
+  onToggleTaskSubtask,
+  onEditTask,
+  onStartTaskTimer,
+  onShiftDay,
+  onResetShift,
   onOpenSchedule,
 }) => {
   const isToday = selectedDateKey === todayKey;
@@ -79,11 +103,11 @@ export const TodayTab: React.FC<TodayTabProps> = ({
 
   const [viewMode, setViewMode] = useState<TodayViewMode>('timeline');
   const [openWindows, setOpenWindows] = useState<Record<WindowId, boolean>>(() => ({
-    morning: activeWindow === 'morning',
-    midday: activeWindow === 'midday',
-    afternoon: activeWindow === 'afternoon',
-    evening: activeWindow === 'evening',
-    night: activeWindow === 'night',
+    morning: true,
+    midday: true,
+    afternoon: true,
+    evening: true,
+    night: true,
   }));
   const [completedOpen, setCompletedOpen] = useState(false);
   const [catchUpOpen, setCatchUpOpen] = useState(false);
@@ -92,77 +116,186 @@ export const TodayTab: React.FC<TodayTabProps> = ({
     setOpenWindows((prev) => ({ ...prev, [activeWindow]: true }));
   }, [activeWindow]);
 
-  const weekDays = useMemo(
+  const timeline = useMemo(
     () =>
-      getWeekStripDays(habits, logs, selectedDateKey, selectedDateKey, todayKey),
+      resolveScheduledTimeline(
+        habits,
+        tasks,
+        logs,
+        schedule,
+        selectedDateKey,
+        now,
+        isToday ? shiftMinutes : 0,
+      ),
+    [habits, tasks, logs, schedule, selectedDateKey, now, isToday, shiftMinutes],
+  );
+
+  const weekDays = useMemo(
+    () => getWeekStripDays(habits, logs, selectedDateKey, selectedDateKey, todayKey),
     [habits, logs, selectedDateKey, todayKey],
   );
 
-  const slots = useMemo(() => computeWindowSlots(schedule), [schedule]);
-  const slotMap = useMemo(() => getWindowSlotMap(schedule), [schedule]);
-  const scheduled = useMemo(
-    () => getHabitsForDate(habits, selectedDateKey),
-    [habits, selectedDateKey],
-  );
-  const orderedWindows = useMemo(
-    () => getOrderedWindows(activeWindow),
-    [activeWindow],
-  );
   const dayStats = useMemo(
     () => getDayCompletionStats(habits, logs, selectedDateKey),
     [habits, logs, selectedDateKey],
   );
 
-  const completedHabits = scheduled.filter(
-    (h) => getEntry(logs, selectedDateKey, h.id).status !== 'none',
+  const awakeStart = timeline.slots[0].startMinutes;
+  const awakeSpan = Math.max(
+    1,
+    timeline.slots[timeline.slots.length - 1].endMinutes - awakeStart,
   );
-  const pendingOrderedHabits = orderedWindows.flatMap((w) =>
-    scheduled.filter(
-      (h) =>
-        h.window === w.id &&
-        getEntry(logs, selectedDateKey, h.id).status === 'none',
-    ),
+  const rawMin = now.getHours() * 60 + now.getMinutes();
+  const sleepEnd = timeline.slots[timeline.slots.length - 1].endMinutes;
+  const nowMinutes = sleepEnd > 1440 && rawMin < awakeStart ? rawMin + 1440 : rawMin;
+
+  const heroItem = timeline.nowItem ?? timeline.nextItem;
+  const pendingItems = timeline.items.filter(
+    (item) => item.state !== 'done' && item.state !== 'low',
+  );
+  const doneItems = timeline.items.filter(
+    (item) => item.state === 'done' || item.state === 'low',
   );
 
-  const missedIds = blockStatus.missedWindows.flatMap((w) => w.pendingHabitIds);
-  const missedHabits = scheduled.filter((h) => missedIds.includes(h.id));
-
-  const awakeStart = slots[0].startMinutes;
-  const awakeSpan = Math.max(1, slots[slots.length - 1].endMinutes - awakeStart);
+  const missedHabitIds = blockStatus.missedWindows.flatMap((w) => w.pendingHabitIds);
+  const missedHabits = habits.filter((h) => missedHabitIds.includes(h.id));
 
   const toggleWindow = (id: WindowId) => {
     triggerHaptic('light');
     setOpenWindows((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleCatchUpAllLow = () => {
-    if (missedIds.length === 0) return;
-    triggerHaptic('success');
-    onBatchLow(missedIds);
-    setCatchUpOpen(false);
+  const renderScheduledRow = (item: (typeof timeline.items)[number]) => {
+    if (item.kind === 'habit' && item.habit) {
+      return (
+        <SwipeHabitRow
+          key={item.key}
+          habit={item.habit}
+          entry={getEntry(logs, selectedDateKey, item.habit.id)}
+          dateKey={selectedDateKey}
+          streak={getHabitStreak(item.habit, logs, selectedDateKey)}
+          badges={getContextualBadges(item.habit, selectedDateKey)}
+          timeLabel={item.startLabel}
+          durationMinutes={item.durationMinutes}
+          scheduleState={item.state}
+          isFocusActive={activeFocusHabitId === item.habit.id}
+          onSetStatus={onSetStatus}
+          onToggleStep={onToggleStep}
+          onCycleCount={onCycleCount}
+          onOpenTimer={onOpenTimer}
+          onEditHabit={onEditHabit}
+        />
+      );
+    }
+
+    if (item.kind === 'task' && item.task) {
+      const task = item.task;
+      const subDone = task.subtasks.filter((s) => s.done).length;
+      return (
+        <div
+          key={item.key}
+          className={`task-schedule-row${task.done ? ' is-done' : ''}${
+            item.state === 'now' ? ' is-now-row' : ''
+          }`}
+          onClick={() => onEditTask(task)}
+        >
+          <button
+            type="button"
+            className="ios-check-hit"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic(task.done ? 'light' : 'success');
+              onToggleTask(task);
+            }}
+            aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
+          >
+            <span className={`ios-check-circle${task.done ? ' is-done' : ''}`}>
+              {task.done && <CheckIcon size={16} />}
+            </span>
+          </button>
+
+          <div className="habit-icon-badge is-task">
+            <TasksIcon size={18} />
+          </div>
+
+          <div className="ios-habit-copy">
+            <div className="ios-habit-title-row">
+              <span className="ios-habit-title">{task.title}</span>
+              <span className="micro-badge is-solid">TASK</span>
+              {task.priority === 'high' && (
+                <span className="micro-badge is-solid">HIGH</span>
+              )}
+              {item.state === 'now' && (
+                <span className="micro-badge is-solid">NOW</span>
+              )}
+            </div>
+            <div className="ios-habit-sub">
+              <span className="mono time-strong">
+                {item.startLabel} · {item.durationMinutes}m
+              </span>
+              {task.subtasks.length > 0 && (
+                <span className="mono">{` · ${subDone}/${task.subtasks.length} steps`}</span>
+              )}
+              {task.notes && ` · ${task.notes}`}
+            </div>
+          </div>
+
+          {!task.done && (
+            <button
+              type="button"
+              className="ios-play-pill"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerHaptic('medium');
+                onStartTaskTimer(task);
+              }}
+              aria-label={`Start ${task.durationMinutes}m timer for ${task.title}`}
+            >
+              <PlayIcon size={11} />
+              <span className="mono">{task.durationMinutes}m</span>
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return null;
   };
 
   return (
     <div className="tab-panel">
-      {/* 7-Day Interactive Week Strip with completion rings */}
+      {/* 7-Day Interactive Week Strip */}
       <WeekStrip
         days={weekDays}
         onSelectDay={onSelectDate}
         onShiftWeek={(delta) => onSelectDate(shiftDateKey(selectedDateKey, delta))}
       />
 
-      {/* Segmented View Switcher */}
-      <SegmentedControl<TodayViewMode>
-        ariaLabel="Today layout"
-        value={viewMode}
-        onChange={setViewMode}
-        options={[
-          { value: 'timeline', label: 'Timeline' },
-          { value: 'focus', label: `Up Next (${pendingOrderedHabits.length})` },
-        ]}
-      />
+      {/* Hero RIGHT NOW Action Card with live steps & big buttons */}
+      {isToday && heroItem && (
+        <RightNowCard
+          item={heroItem}
+          isLiveNow={heroItem.state === 'now'}
+          nowMinutes={nowMinutes}
+          dateKey={selectedDateKey}
+          habitEntry={
+            heroItem.kind === 'habit' && heroItem.habit
+              ? getEntry(logs, selectedDateKey, heroItem.habit.id)
+              : undefined
+          }
+          shiftMinutes={shiftMinutes}
+          onCompleteHabit={onSetStatus}
+          onToggleHabitStep={onToggleStep}
+          onStartHabitTimer={onOpenTimer}
+          onToggleTask={onToggleTask}
+          onToggleTaskSubtask={onToggleTaskSubtask}
+          onStartTaskTimer={onStartTaskTimer}
+          onShiftDay={onShiftDay}
+          onResetShift={onResetShift}
+        />
+      )}
 
-      {/* Live Day Proportional Timeline Ribbon (Today) */}
+      {/* Day Ribbon Overview */}
       {isToday ? (
         <button
           type="button"
@@ -171,23 +304,19 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             triggerHaptic('light');
             onOpenSchedule();
           }}
-          aria-label="Open Auto Schedule settings"
         >
           <div className="day-ribbon-head">
-            <div className="day-ribbon-title-wrap">
-              <span className="live-pulse-dot" aria-hidden="true" />
-              <span className="day-ribbon-title">{blockStatus.activeSlot.label}</span>
-            </div>
+            <span className="day-ribbon-title">{blockStatus.activeSlot.label}</span>
             <div className="day-ribbon-right">
               <span className="day-ribbon-countdown mono">
                 {blockStatus.remainingLabel}
               </span>
-              <ChevronRightIcon size={14} className="muted-icon" />
+              <ChevronRightIcon size={16} className="muted-icon" />
             </div>
           </div>
 
           <div className="day-ribbon-bar" aria-hidden="true">
-            {slots.map((slot) => {
+            {timeline.slots.map((slot) => {
               const widthPct = ((slot.endMinutes - slot.startMinutes) / awakeSpan) * 100;
               const isCurrent = slot.id === activeWindow && !blockStatus.isPastSleep;
               return (
@@ -196,21 +325,23 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                   className={`day-ribbon-seg${isCurrent ? ' is-current' : ''}`}
                   style={{
                     width: `${widthPct}%`,
-                    background: isCurrent ? '#ffffff' : SEGMENT_COLORS[slot.id],
+                    background: isCurrent ? '#ffffff' : RIBBON_SHADES[slot.id],
                   }}
                 />
               );
             })}
             <span
               className="day-ribbon-needle"
-              style={{ left: `${Math.max(1, Math.min(99, blockStatus.dayProgress * 100))}%` }}
+              style={{
+                left: `${Math.max(1, Math.min(99, blockStatus.dayProgress * 100))}%`,
+              }}
             />
           </div>
 
           <div className="day-ribbon-foot mono">
             <span>{blockStatus.nextLabel}</span>
             <span>
-              {dayStats.doneCount + dayStats.lowCount}/{dayStats.scheduledCount} done
+              {doneItems.length}/{timeline.items.length} done
             </span>
           </div>
         </button>
@@ -218,10 +349,10 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         <div className="past-day-banner">
           <div className="past-day-copy">
             <strong>
-              {selectedDateKey < todayKey ? 'Viewing Past Day' : 'Upcoming Preview'}
+              {selectedDateKey < todayKey ? 'Viewing Past Day' : 'Upcoming Day'}
             </strong>
             <span className="mono">
-              {dayStats.doneCount + dayStats.lowCount}/{dayStats.scheduledCount} logged ·{' '}
+              {dayStats.doneCount + dayStats.lowCount}/{dayStats.scheduledCount} habits ·{' '}
               {dayStats.percent}%
             </span>
           </div>
@@ -233,46 +364,71 @@ export const TodayTab: React.FC<TodayTabProps> = ({
               onSelectDate(todayKey);
             }}
           >
-            Today
+            Back to Today
           </button>
         </div>
       )}
 
-      {/* Calm Catch-Up Capsule */}
-      {isToday && blockStatus.hasCatchUp && (
-        <button
-          type="button"
-          className="catchup-capsule"
-          onClick={() => {
-            triggerHaptic('light');
-            setCatchUpOpen(true);
-          }}
-        >
-          <span className="catchup-capsule-left">
-            <LowBoltIcon size={13} />
-            <span>
-              {blockStatus.totalMissedPendingCount} unlogged earlier
-            </span>
-          </span>
-          <span className="catchup-capsule-cta">Review</span>
-        </button>
+      {/* Shifted indicator / Late Catch-up Controls */}
+      {isToday && (shiftMinutes > 0 || blockStatus.hasCatchUp) && (
+        <div className="utility-strip">
+          {shiftMinutes > 0 && (
+            <button
+              type="button"
+              className="utility-pill"
+              onClick={() => {
+                triggerHaptic('light');
+                onResetShift();
+              }}
+            >
+              <FastForwardIcon size={14} />
+              <span className="mono">Shifted +{shiftMinutes}m · Reset</span>
+            </button>
+          )}
+          {blockStatus.hasCatchUp && (
+            <button
+              type="button"
+              className="utility-pill is-solid"
+              onClick={() => {
+                triggerHaptic('light');
+                setCatchUpOpen(true);
+              }}
+            >
+              <LowBoltIcon size={14} />
+              <span>
+                {blockStatus.totalMissedPendingCount} unlogged earlier · Catch up
+              </span>
+            </button>
+          )}
+        </div>
       )}
 
-      {/* Mode 1: Vertical iOS Timeline */}
+      {/* Segmented Switcher */}
+      <SegmentedControl<TodayViewMode>
+        ariaLabel="Schedule view"
+        value={viewMode}
+        onChange={setViewMode}
+        options={[
+          { value: 'timeline', label: 'Full Schedule' },
+          { value: 'pending', label: `Pending (${pendingItems.length})` },
+        ]}
+      />
+
+      {/* Full Distributed Timeline View */}
       {viewMode === 'timeline' && (
         <div className="ios-timeline">
-          {slots.map((slot, index) => {
-            const allInWindow = scheduled.filter((h) => h.window === slot.id);
-            if (allInWindow.length === 0) return null;
+          {timeline.slots.map((slot, index) => {
+            const slotItems = timeline.items.filter((i) => i.windowId === slot.id);
+            if (slotItems.length === 0) return null;
 
-            const pending = allInWindow.filter(
-              (h) => getEntry(logs, selectedDateKey, h.id).status === 'none',
+            const slotPending = slotItems.filter(
+              (i) => i.state !== 'done' && i.state !== 'low',
             );
-            const doneCount = allInWindow.length - pending.length;
+            const doneCount = slotItems.length - slotPending.length;
             const isCurrent = isToday && slot.id === activeWindow;
             const isOpen = openWindows[slot.id];
-            const isLast = index === slots.length - 1;
-            const pct = allInWindow.length > 0 ? Math.round((doneCount / allInWindow.length) * 100) : 0;
+            const isLast = index === timeline.slots.length - 1;
+            const allDone = doneCount === slotItems.length;
 
             return (
               <section
@@ -280,7 +436,11 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                 className={`timeline-node${isCurrent ? ' is-current' : ''}`}
               >
                 <div className="timeline-rail-col" aria-hidden="true">
-                  <span className={`timeline-dot${isCurrent ? ' is-live' : ''}${pct === 100 ? ' is-done' : ''}`} />
+                  <span
+                    className={`timeline-dot${isCurrent ? ' is-live' : ''}${
+                      allDone ? ' is-done' : ''
+                    }`}
+                  />
                   {!isLast && <span className="timeline-line" />}
                 </div>
 
@@ -292,46 +452,35 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                     aria-expanded={isOpen}
                   >
                     <div className="timeline-head-left">
-                      <span className="timeline-clock mono">{slot.startLabel}</span>
                       <span className="timeline-block-name">{slot.label}</span>
                       {isCurrent && <span className="micro-badge is-solid">NOW</span>}
+                      <span className="timeline-clock mono">{slot.rangeLabel}</span>
                     </div>
                     <div className="timeline-head-right">
                       <span className="timeline-count mono">
-                        {doneCount}/{allInWindow.length}
+                        {doneCount}/{slotItems.length}
                       </span>
                       <ChevronDownIcon
-                        size={16}
+                        size={18}
                         className={`chevron-icon${isOpen ? ' is-open' : ''}`}
                       />
                     </div>
                   </button>
 
-                  {isOpen && (
-                    <div className="inset-group">
-                      {pending.length > 0 ? (
-                        pending.map((habit) => (
-                          <SwipeHabitRow
-                            key={habit.id}
-                            habit={habit}
-                            entry={getEntry(logs, selectedDateKey, habit.id)}
-                            streak={getHabitStreak(habit, logs, selectedDateKey)}
-                            badges={getContextualBadges(habit, selectedDateKey)}
-                            isFocusActive={activeFocusHabitId === habit.id}
-                            onSetStatus={onSetStatus}
-                            onCycleCount={onCycleCount}
-                            onOpenTimer={onOpenTimer}
-                            onEditHabit={onEditHabit}
-                          />
-                        ))
-                      ) : (
-                        <div className="inset-empty-row">
-                          <CheckIcon size={14} />
-                          <span>All {slot.label.toLowerCase()} habits completed</span>
-                        </div>
-                      )}
+                  <div className={`accordion-wrap${isOpen ? ' is-open' : ''}`}>
+                    <div className="accordion-inner">
+                      <div className="inset-group">
+                        {slotPending.length > 0 ? (
+                          slotPending.map((item) => renderScheduledRow(item))
+                        ) : (
+                          <div className="inset-empty-row">
+                            <CheckIcon size={16} />
+                            <span>All {slot.label.toLowerCase()} items finished.</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               </section>
             );
@@ -339,44 +488,27 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </div>
       )}
 
-      {/* Mode 2: Distraction-Free Focus List */}
-      {viewMode === 'focus' && (
+      {/* Flat Pending List ordered by exact clock time */}
+      {viewMode === 'pending' && (
         <div className="inset-group">
-          {pendingOrderedHabits.length > 0 ? (
-            pendingOrderedHabits.map((habit) => (
-              <SwipeHabitRow
-                key={habit.id}
-                habit={habit}
-                entry={getEntry(logs, selectedDateKey, habit.id)}
-                streak={getHabitStreak(habit, logs, selectedDateKey)}
-                badges={[
-                  ...getContextualBadges(habit, selectedDateKey),
-                  ...(isToday && habit.window === activeWindow ? ['NOW'] : []),
-                ]}
-                isFocusActive={activeFocusHabitId === habit.id}
-                onSetStatus={onSetStatus}
-                onCycleCount={onCycleCount}
-                onOpenTimer={onOpenTimer}
-                onEditHabit={onEditHabit}
-              />
-            ))
+          {pendingItems.length > 0 ? (
+            pendingItems.map((item) => renderScheduledRow(item))
           ) : (
             <div className="inset-empty-row is-centered">
-              <CheckIcon size={16} />
-              <span>Day cleared — 100% locked in.</span>
+              <CheckIcon size={18} />
+              <span>Everything scheduled for today is complete!</span>
             </div>
           )}
         </div>
       )}
 
-      {/* Subtle Gesture Hint */}
-      {pendingOrderedHabits.length > 0 && (
-        <div className="gesture-hint mono">
-          Swipe right = Done · Swipe left = Low · Tap row = Details
+      {pendingItems.length > 0 && (
+        <div className="gesture-hint">
+          Tap any row for step-by-step guide · Swipe right = Done · Left = Low
         </div>
       )}
 
-      {/* Completed Collapsible Group */}
+      {/* Completed Drawer */}
       <section className="completed-group">
         <button
           type="button"
@@ -388,44 +520,33 @@ export const TodayTab: React.FC<TodayTabProps> = ({
           aria-expanded={completedOpen}
         >
           <span className="completed-title">
-            Completed ({completedHabits.length})
+            Completed ({doneItems.length})
           </span>
           <div className="timeline-head-right">
             <span className="timeline-count mono">{dayStats.percent}%</span>
             <ChevronDownIcon
-              size={16}
+              size={18}
               className={`chevron-icon${completedOpen ? ' is-open' : ''}`}
             />
           </div>
         </button>
 
-        {completedOpen && (
-          <div className="inset-group">
-            {completedHabits.length > 0 ? (
-              completedHabits.map((habit) => (
-                <SwipeHabitRow
-                  key={`done-${habit.id}`}
-                  habit={habit}
-                  entry={getEntry(logs, selectedDateKey, habit.id)}
-                  streak={getHabitStreak(habit, logs, selectedDateKey)}
-                  badges={getContextualBadges(habit, selectedDateKey)}
-                  isFocusActive={activeFocusHabitId === habit.id}
-                  onSetStatus={onSetStatus}
-                  onCycleCount={onCycleCount}
-                  onOpenTimer={onOpenTimer}
-                  onEditHabit={onEditHabit}
-                />
-              ))
-            ) : (
-              <div className="inset-empty-row">
-                <span>Nothing logged yet for this day.</span>
-              </div>
-            )}
+        <div className={`accordion-wrap${completedOpen ? ' is-open' : ''}`}>
+          <div className="accordion-inner">
+            <div className="inset-group" style={{ marginTop: 8 }}>
+              {doneItems.length > 0 ? (
+                doneItems.map((item) => renderScheduledRow(item))
+              ) : (
+                <div className="inset-empty-row">
+                  <span>No items completed yet today.</span>
+                </div>
+              )}
+            </div>
           </div>
-        )}
+        </div>
       </section>
 
-      {/* Interactive Catch-Up Bottom Sheet */}
+      {/* Catch-Up Sheet */}
       {catchUpOpen && (
         <div
           className="overlay-backdrop"
@@ -446,12 +567,12 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                 onClick={() => setCatchUpOpen(false)}
                 aria-label="Close catch up"
               >
-                <CloseIcon size={18} />
+                <CloseIcon size={19} />
               </button>
             </div>
 
             <div className="catchup-sheet-sub">
-              Log missed blocks now — Low-Energy (0.5) protects your streak without guilt.
+              Log missed habits below — Low-Energy (0.5) protects your streak smoothly.
             </div>
 
             {missedHabits.length > 0 ? (
@@ -461,11 +582,11 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                     <div className="catchup-item" key={habit.id}>
                       <div className="catchup-item-left">
                         <span className="habit-icon-badge is-sm">
-                          <HabitGlyph icon={resolveHabitIcon(habit)} size={14} />
+                          <HabitGlyph icon={resolveHabitIcon(habit)} size={16} />
                         </span>
                         <div className="catchup-item-copy">
                           <strong>{habit.title}</strong>
-                          <span className="mono">{slotMap[habit.window].startLabel}</span>
+                          <span>{habit.lowEnergyTarget}</span>
                         </div>
                       </div>
                       <div className="catchup-item-btns">
@@ -496,15 +617,19 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                 <button
                   type="button"
                   className="btn-primary"
-                  onClick={handleCatchUpAllLow}
+                  onClick={() => {
+                    triggerHaptic('success');
+                    onBatchLow(missedHabitIds);
+                    setCatchUpOpen(false);
+                  }}
                 >
-                  <LowBoltIcon size={15} />
+                  <LowBoltIcon size={16} />
                   Protect All (Mark Low)
                 </button>
               </>
             ) : (
               <div className="inset-empty-row is-centered">
-                <CheckIcon size={15} />
+                <CheckIcon size={17} />
                 <span>All earlier blocks caught up.</span>
               </div>
             )}
