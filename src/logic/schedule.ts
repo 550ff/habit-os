@@ -185,7 +185,6 @@ function findWindowForMinutes(slots: WindowSlot[], minutes: number): WindowId {
 /**
  * Distributes every scheduled habit AND dated task into exact,
  * non-overlapping minute-by-minute clock slots across the entire day.
- * Automatically honors Wake/College/Sleep changes and optional late-day shift.
  */
 export function computeScheduledTimeline(
   habits: Habit[],
@@ -217,11 +216,9 @@ export function computeScheduledTimeline(
       0,
     );
 
-    // Check if habits in this window have explicit scheduled anchors inside the slot.
     const hasExplicitAnchors = winHabits.some((h) => Boolean(h.scheduledTime));
     const scale = totalRequested > slotSpan ? slotSpan / totalRequested : 1;
 
-    // Distribute free breathing gap cleanly across the window when no explicit anchors.
     const gapTotal = Math.max(0, slotSpan - totalRequested);
     const gapBetween =
       winHabits.length > 1
@@ -247,7 +244,6 @@ export function computeScheduledTimeline(
         start = Math.max(slot.startMinutes, slot.endMinutes - dur);
       }
 
-      // Apply user's late-day shift gently only if habit sits after current clock or day starts later.
       const appliedShift = shiftMinutes > 0 ? shiftMinutes : 0;
       const finalStart =
         appliedShift > 0
@@ -273,18 +269,16 @@ export function computeScheduledTimeline(
     });
   }
 
-  // Merge dated one-off Tasks directly into chronological schedule.
   const dateTasks = tasks.filter((t) => t.dateKey === dateKey);
   for (const task of dateTasks) {
     const dur = Math.max(5, Math.min(240, task.durationMinutes || 20));
-    let start = wake + 30;
+    let start = slots[3].startMinutes;
     if (task.startTime) {
-      let parsed = parseTimeToMinutes(task.startTime, wake + 30);
+      let parsed = parseTimeToMinutes(task.startTime, start);
       if (sleep > 1440 && parsed < wake) parsed += 1440;
       start = parsed;
-    } else {
-      // Place unscheduled tasks nicely at next clean evening/current slot.
-      start = isToday ? Math.max(wake, roundTo15(evalMin + 15)) : slots[3].startMinutes;
+    } else if (isToday) {
+      start = Math.min(sleep - dur, Math.max(wake, roundTo15(evalMin + 15)));
     }
     const end = start + dur;
     rawItems.push({
@@ -320,7 +314,7 @@ export function computeScheduledTimeline(
 
 /**
  * Classifies each scheduled item against live clock & logs to populate
- * `nowItem`, `nextItem`, and `overdueItems`.
+ * `nowItem`, `nextItem`, and `overdueItems` (uses explicit loop for strict TS).
  */
 export function resolveScheduledTimeline(
   habits: Habit[],
@@ -339,10 +333,12 @@ export function resolveScheduledTimeline(
   const evalMin = sleep > 1440 && rawMin < wake ? rawMin + 1440 : rawMin;
 
   let nowItem: ScheduledItem | null = null;
-  let nextItem: ScheduledItem | null = null;
+  let nextIndex = -1;
   const overdueItems: ScheduledItem[] = [];
+  const resolved: ScheduledItem[] = [];
 
-  const resolved: ScheduledItem[] = base.items.map((item) => {
+  for (let i = 0; i < base.items.length; i++) {
+    const item = base.items[i];
     let status: ScheduledItemStatus = 'upcoming';
 
     if (item.kind === 'habit' && item.habit) {
@@ -356,8 +352,6 @@ export function resolveScheduledTimeline(
           status = 'now';
         } else if (evalMin >= item.endMinutes) {
           status = 'overdue';
-        } else {
-          status = 'upcoming';
         }
       }
     } else if (item.kind === 'task' && item.task) {
@@ -368,37 +362,26 @@ export function resolveScheduledTimeline(
           status = 'now';
         } else if (evalMin >= item.endMinutes) {
           status = 'overdue';
-        } else {
-          status = 'upcoming';
         }
       }
     }
 
     const updated: ScheduledItem = { ...item, state: status };
+    resolved.push(updated);
+
     if (status === 'now' && !nowItem) {
       nowItem = updated;
     } else if (status === 'overdue') {
       overdueItems.push(updated);
-    } else if (status === 'upcoming' && !nextItem) {
-      nextItem = updated;
+    } else if (status === 'upcoming' && nextIndex === -1) {
+      nextIndex = i;
     }
+  }
 
-    return updated;
-  });
-
-  // If current minute sits in a small gap between slots, promote the immediate upcoming task to `nextItem`
-  if (!nowItem && nextItem) {
-    const idx = resolved.findIndex((r) => r.key === nextItem!.key);
-    if (idx >= 0) {
-      resolved[idx] = { ...resolved[idx], state: 'next' };
-      nextItem = resolved[idx];
-    }
-  } else if (nextItem) {
-    const idx = resolved.findIndex((r) => r.key === nextItem!.key);
-    if (idx >= 0) {
-      resolved[idx] = { ...resolved[idx], state: 'next' };
-      nextItem = resolved[idx];
-    }
+  let nextItem: ScheduledItem | null = null;
+  if (nextIndex >= 0) {
+    resolved[nextIndex] = { ...resolved[nextIndex], state: 'next' };
+    nextItem = resolved[nextIndex];
   }
 
   return {
@@ -411,10 +394,6 @@ export function resolveScheduledTimeline(
   };
 }
 
-/**
- * Evaluates live schedule status, countdowns, day progress, and missed
- * earlier blocks for smart low-energy catch-up.
- */
 export function getActiveBlockStatus(
   now: Date,
   schedule: ScheduleSettings,

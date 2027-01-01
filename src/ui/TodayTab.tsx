@@ -24,7 +24,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
-  EditIcon,
   FastForwardIcon,
   HabitGlyph,
   LowBoltIcon,
@@ -264,14 +263,12 @@ export const TodayTab: React.FC<TodayTabProps> = ({
 
   return (
     <div className="tab-panel">
-      {/* 7-Day Interactive Week Strip */}
       <WeekStrip
         days={weekDays}
         onSelectDay={onSelectDate}
         onShiftWeek={(delta) => onSelectDate(shiftDateKey(selectedDateKey, delta))}
       />
 
-      {/* Hero RIGHT NOW Action Card with live steps & big buttons */}
       {isToday && heroItem && (
         <RightNowCard
           item={heroItem}
@@ -295,7 +292,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         />
       )}
 
-      {/* Day Ribbon Overview */}
       {isToday ? (
         <button
           type="button"
@@ -369,7 +365,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </div>
       )}
 
-      {/* Shifted indicator / Late Catch-up Controls */}
       {isToday && (shiftMinutes > 0 || blockStatus.hasCatchUp) && (
         <div className="utility-strip">
           {shiftMinutes > 0 && (
@@ -403,7 +398,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </div>
       )}
 
-      {/* Segmented Switcher */}
       <SegmentedControl<TodayViewMode>
         ariaLabel="Schedule view"
         value={viewMode}
@@ -414,7 +408,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         ]}
       />
 
-      {/* Full Distributed Timeline View */}
       {viewMode === 'timeline' && (
         <div className="ios-timeline">
           {timeline.slots.map((slot, index) => {
@@ -488,7 +481,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </div>
       )}
 
-      {/* Flat Pending List ordered by exact clock time */}
       {viewMode === 'pending' && (
         <div className="inset-group">
           {pendingItems.length > 0 ? (
@@ -508,7 +500,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </div>
       )}
 
-      {/* Completed Drawer */}
       <section className="completed-group">
         <button
           type="button"
@@ -546,7 +537,6 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </div>
       </section>
 
-      {/* Catch-Up Sheet */}
       {catchUpOpen && (
         <div
           className="overlay-backdrop"

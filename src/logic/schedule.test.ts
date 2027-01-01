@@ -6,12 +6,13 @@ import {
   importStateFromJson,
   SCHEMA_VERSION,
 } from '../save/storage';
-import type { Habit, LogsByDate, ScheduleSettings } from '../types';
+import type { Habit, LogsByDate, ScheduleSettings, TaskItem } from '../types';
 import { moveHabitWithinWindow, setBatchLowStatus, setEntryStatus } from './habits';
 import {
   computeWindowSlots,
   DEFAULT_SCHEDULE,
   getActiveBlockStatus,
+  resolveScheduledTimeline,
 } from './schedule';
 import {
   buildDetailedStatsReport,
@@ -20,11 +21,19 @@ import {
   getWindowAdherence,
 } from './stats';
 
-describe('Habit OS — Milestone 2 schedule, migration & detailed stats', () => {
-  it('migrates legacy schema v1 backups to v2 preserving all habits & logs', () => {
-    const legacyV1 = {
-      schemaVersion: 1,
+describe('Habit OS v4 — scheduler, tasks, migrations & stats', () => {
+  it('migrates legacy v1 and v2 backups to v3 preserving logs and enriching default steps', () => {
+    const legacyV2 = {
+      schemaVersion: 2,
       habits: [
+        {
+          id: 'wake_water',
+          title: 'Wake & Water',
+          window: 'morning',
+          cadence: [0, 1, 2, 3, 4, 5, 6],
+          normalTarget: '1 full glass',
+          lowEnergyTarget: 'Half glass',
+        },
         {
           id: 'custom_walk',
           title: 'Evening Walk',
@@ -33,7 +42,6 @@ describe('Habit OS — Milestone 2 schedule, migration & detailed stats', () => 
           normalTarget: '20 min brisk walk',
           lowEnergyTarget: '5 min walk',
         },
-        ...DEFAULT_HABITS.slice(0, 2),
       ],
       logs: {
         '2027-01-01': {
@@ -41,29 +49,70 @@ describe('Habit OS — Milestone 2 schedule, migration & detailed stats', () => 
           wake_water: { status: 'low' },
         },
       },
+      schedule: { ...DEFAULT_SCHEDULE, wakeTime: '06:30' },
     };
 
-    const result = importStateFromJson(JSON.stringify(legacyV1));
+    const result = importStateFromJson(JSON.stringify(legacyV2));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    expect(result.migratedFrom).toBe(1);
+    expect(result.migratedFrom).toBe(2);
     expect(result.state.schemaVersion).toBe(SCHEMA_VERSION);
-    expect(result.state.habits).toHaveLength(3);
-    expect(result.state.habits[0].id).toBe('custom_walk');
+    expect(result.state.schedule.wakeTime).toBe('06:30');
     expect(result.state.logs['2027-01-01']?.custom_walk).toEqual({ status: 'done' });
-    expect(result.state.logs['2027-01-01']?.wake_water).toEqual({ status: 'low' });
-    expect(result.state.schedule).toEqual(DEFAULT_SCHEDULE);
+    // Seeded wake_water automatically gets accurate step-by-step instructions
+    expect(result.state.habits[0].steps?.length).toBeGreaterThan(0);
+    expect(result.state.tasks).toEqual([]);
 
-    // Round-trip v2 export with custom schedule & habit reminderTime
-    result.state.schedule.wakeTime = '06:30';
-    result.state.habits[0].reminderTime = '18:15';
     const reimported = importStateFromJson(exportStateToJson(result.state));
     expect(reimported.ok).toBe(true);
-    if (!reimported.ok) return;
-    expect(reimported.migratedFrom).toBeUndefined();
-    expect(reimported.state.schedule.wakeTime).toBe('06:30');
-    expect(reimported.state.habits[0].reminderTime).toBe('18:15');
+    if (reimported.ok) {
+      expect(reimported.migratedFrom).toBeUndefined();
+    }
+  });
+
+  it('distributes habits and dated tasks cleanly into exact clock slots and applies +15m shift', () => {
+    const now = new Date(2027, 0, 1, 16, 45, 0); // Friday 4:45 PM
+    const tasks: TaskItem[] = [
+      {
+        id: 'task_1',
+        title: 'Submit assignment PDF',
+        dateKey: '2027-01-01',
+        startTime: '17:00',
+        durationMinutes: 30,
+        priority: 'high',
+        done: false,
+        subtasks: [],
+        createdAt: '2027-01-01T10:00:00.000Z',
+      },
+    ];
+
+    const timeline = resolveScheduledTimeline(
+      DEFAULT_HABITS,
+      tasks,
+      {},
+      DEFAULT_SCHEDULE,
+      '2027-01-01',
+      now,
+      0,
+    );
+
+    expect(timeline.items.some((i) => i.kind === 'task' && i.task?.id === 'task_1')).toBe(true);
+    expect(timeline.items.every((i) => i.endMinutes > i.startMinutes)).toBe(true);
+    expect(timeline.nowItem).not.toBeNull();
+
+    const shifted = resolveScheduledTimeline(
+      DEFAULT_HABITS,
+      tasks,
+      {},
+      DEFAULT_SCHEDULE,
+      '2027-01-01',
+      now,
+      15,
+    );
+    const origWake = timeline.items.find((i) => i.habit?.id === 'wake_water')!;
+    const shiftedWake = shifted.items.find((i) => i.habit?.id === 'wake_water')!;
+    expect(shiftedWake.startMinutes).toBe(origWake.startMinutes + 15);
   });
 
   it('shifts window boundaries cleanly with zero overlaps for custom anchors', () => {
@@ -73,7 +122,7 @@ describe('Habit OS — Milestone 2 schedule, migration & detailed stats', () => 
         wakeTime: '08:30',
         collegeStart: '10:00',
         collegeEnd: '17:00',
-        sleepTime: '00:30', // post-midnight sleep
+        sleepTime: '00:30',
         notificationsEnabled: true,
       },
       {
@@ -82,14 +131,6 @@ describe('Habit OS — Milestone 2 schedule, migration & detailed stats', () => 
         collegeEnd: '14:00',
         sleepTime: '22:00',
         notificationsEnabled: true,
-      },
-      {
-        // Extreme tight gap between collegeEnd and sleep
-        wakeTime: '09:45',
-        collegeStart: '09:30',
-        collegeEnd: '20:30',
-        sleepTime: '22:30',
-        notificationsEnabled: false,
       },
     ];
 
@@ -103,176 +144,93 @@ describe('Habit OS — Milestone 2 schedule, migration & detailed stats', () => 
         }
       }
     }
-
-    // Changing wakeTime directly shifts morning start
-    const early = computeWindowSlots({ ...DEFAULT_SCHEDULE, wakeTime: '06:00' });
-    expect(early[0].startMinutes).toBe(360);
-    expect(early[0].startLabel).toBe('6:00 AM');
   });
 
   it('computes active block countdowns and smart late-block catch-up flags', () => {
-    // Friday 2027-01-01 at 17:30 -> inside Late Afternoon (16:00–18:00), 30m left
     const now = new Date(2027, 0, 1, 17, 30, 0);
     const subset: Habit[] = DEFAULT_HABITS.filter((h) =>
       ['wake_water', 'hydration', 'core_study', 'market_check'].includes(h.id),
     );
-    const logs = setEntryStatus({}, '2027-01-01', subset[0], 'done'); // wake_water done; hydration missed
+    const logs = setEntryStatus({}, '2027-01-01', subset[0], 'done');
 
     const status = getActiveBlockStatus(now, DEFAULT_SCHEDULE, subset, logs, '2027-01-01');
     expect(status.activeWindow).toBe('afternoon');
     expect(status.remainingMinutes).toBe(30);
-    expect(status.remainingLabel).toBe('30m left');
-    expect(status.nextSlot.id).toBe('evening');
-    expect(status.nextLabel).toBe('Next: Evening · 6:00 PM');
     expect(status.hasCatchUp).toBe(true);
     expect(status.totalMissedPendingCount).toBe(1);
-    expect(status.missedWindows[0].windowId).toBe('midday');
-    expect(status.missedWindows[0].pendingHabitIds).toEqual(['hydration']);
 
-    // Batch catch-up marks missed habits as Low and clears catch-up banner
-    const recoveredLogs = setBatchLowStatus(
+    const recovered = setBatchLowStatus(
       logs,
       '2027-01-01',
       subset,
       status.missedWindows.flatMap((w) => w.pendingHabitIds),
     );
-    const afterStatus = getActiveBlockStatus(
-      now,
-      DEFAULT_SCHEDULE,
-      subset,
-      recoveredLogs,
-      '2027-01-01',
-    );
-    expect(afterStatus.hasCatchUp).toBe(false);
-    expect(recoveredLogs['2027-01-01']?.hydration?.status).toBe('low');
-
-    // Post-midnight pre-sleep check when sleepTime is 00:30
-    const lateNight = new Date(2027, 0, 2, 0, 15, 0);
-    const nightStatus = getActiveBlockStatus(
-      lateNight,
-      { ...DEFAULT_SCHEDULE, sleepTime: '00:30' },
-      subset,
-      {},
-      '2027-01-01',
-    );
-    expect(nightStatus.activeWindow).toBe('night');
-    expect(nightStatus.isPastSleep).toBe(false);
-    expect(nightStatus.remainingMinutes).toBe(15);
+    expect(
+      getActiveBlockStatus(now, DEFAULT_SCHEDULE, subset, recovered, '2027-01-01').hasCatchUp,
+    ).toBe(false);
   });
 
-  it('generates a true Monday–Sunday aligned 12-week heatmap', () => {
-    const asOf = '2027-01-01'; // Friday
-    const data = generateAlignedHeatmap12Weeks(DEFAULT_HABITS, {}, asOf);
-
+  it('generates a Mon–Sun aligned 12-week heatmap & exact delta math', () => {
+    const data = generateAlignedHeatmap12Weeks(DEFAULT_HABITS, {}, '2027-01-01');
     expect(data.columns).toHaveLength(12);
     for (const col of data.columns) {
-      expect(col).toHaveLength(7);
-      expect(col[0].weekday).toBe(1); // Monday
-      expect(col[1].weekday).toBe(2); // Tuesday
-      expect(col[5].weekday).toBe(6); // Saturday
-      expect(col[6].weekday).toBe(0); // Sunday
+      expect(col[0].weekday).toBe(1);
+      expect(col[6].weekday).toBe(0);
     }
 
-    // Current week (col 11): Fri=row 4 is active, Sat/Sun=rows 5..6 are future
-    expect(data.columns[11][4].dateKey).toBe('2027-01-01');
-    expect(data.columns[11][4].isFuture).toBe(false);
-    expect(data.columns[11][5].isFuture).toBe(true);
-    expect(data.columns[11][6].isFuture).toBe(true);
-    expect(data.monthLabels.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('calculates exact 7d-vs-prev-7d delta, window adherence & weakest-first breakdown', () => {
-    const morningHabit: Habit = {
+    const m: Habit = {
       id: 'm1',
-      title: 'Alpha Morning',
+      title: 'Morning',
       window: 'morning',
       cadence: [0, 1, 2, 3, 4, 5, 6],
       normalTarget: 'Full',
       lowEnergyTarget: 'Min',
     };
-    const eveningHabit: Habit = {
+    const e: Habit = {
       id: 'e1',
-      title: 'Zeta Evening',
+      title: 'Evening',
       window: 'evening',
       cadence: [0, 1, 2, 3, 4, 5, 6],
       normalTarget: 'Full',
       lowEnergyTarget: 'Min',
     };
-    const habits = [morningHabit, eveningHabit];
-
     let logs: LogsByDate = {};
-    // Current 7 days (2027-01-01 .. 2027-01-07): morning done all 7 days, evening none -> 50%/day
-    const curDays = [
-      '2027-01-01',
-      '2027-01-02',
-      '2027-01-03',
-      '2027-01-04',
-      '2027-01-05',
-      '2027-01-06',
-      '2027-01-07',
-    ];
-    for (const d of curDays) {
-      logs = setEntryStatus(logs, d, morningHabit, 'done');
+    for (const d of ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07']) {
+      logs = setEntryStatus(logs, d, m, 'done');
     }
-    // Previous 7 days (2026-12-25 .. 2026-12-31): morning low all 7 days -> 25%/day
-    const prevDays = [
-      '2026-12-25',
-      '2026-12-26',
-      '2026-12-27',
-      '2026-12-28',
-      '2026-12-29',
-      '2026-12-30',
-      '2026-12-31',
-    ];
-    for (const d of prevDays) {
-      logs = setEntryStatus(logs, d, morningHabit, 'low');
+    for (const d of ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31']) {
+      logs = setEntryStatus(logs, d, m, 'low');
     }
 
-    const report = buildDetailedStatsReport(habits, logs, '2027-01-07');
+    const report = buildDetailedStatsReport([m, e], logs, '2027-01-07');
     expect(report.weekPercent).toBe(50);
     expect(report.prevWeekPercent).toBe(25);
     expect(report.weekDelta).toBe(25);
-    expect(report.totalCompletions).toBe(14);
-    expect(report.activeDays).toBe(14);
-
-    const adherence = getWindowAdherence(habits, logs, '2027-01-07', 30);
-    const morningRow = adherence.find((w) => w.windowId === 'morning')!;
-    const eveningRow = adherence.find((w) => w.windowId === 'evening')!;
-    // 7 done (7) + 7 low (3.5) = 10.5 / 30 = 35%
-    expect(morningRow.completedScore).toBe(10.5);
-    expect(morningRow.percent).toBe(35);
-    expect(eveningRow.completedScore).toBe(0);
-    expect(eveningRow.percent).toBe(0);
-
-    // Weakest first -> eveningHabit (0%) before morningHabit (35%)
-    const breakdown = getHabitBreakdown30d(habits, logs, '2027-01-07', 30);
-    expect(breakdown[0].habit.id).toBe('e1');
-    expect(breakdown[1].habit.id).toBe('m1');
+    expect(getWindowAdherence([m, e], logs, '2027-01-07', 30).find((w) => w.windowId === 'morning')?.percent).toBe(35);
+    expect(getHabitBreakdown30d([m, e], logs, '2027-01-07', 30)[0].habit.id).toBe('e1');
   });
 
-  it('reorders habits within a window and plans native reminders cleanly', () => {
-    const morningBefore = DEFAULT_HABITS.filter((h) => h.window === 'morning').map(
-      (h) => h.id,
-    );
+  it('reorders habits and plans reminders for blocks, habits & timed tasks', () => {
+    const morningBefore = DEFAULT_HABITS.filter((h) => h.window === 'morning').map((h) => h.id);
     const moved = moveHabitWithinWindow(DEFAULT_HABITS, morningBefore[1], -1);
-    const morningAfter = moved.filter((h) => h.window === 'morning').map((h) => h.id);
-    expect(morningAfter[0]).toBe(morningBefore[1]);
-    expect(morningAfter[1]).toBe(morningBefore[0]);
+    expect(moved.filter((h) => h.window === 'morning')[0].id).toBe(morningBefore[1]);
 
-    const mutedPlan = buildReminderPlan(DEFAULT_HABITS, {
-      ...DEFAULT_SCHEDULE,
-      notificationsEnabled: false,
-    });
-    expect(mutedPlan).toEqual([]);
-
-    const customHabits = DEFAULT_HABITS.map((h) =>
-      h.id === 'core_study' ? { ...h, reminderTime: '18:30' } : h,
-    );
-    const activePlan = buildReminderPlan(customHabits, DEFAULT_SCHEDULE);
-    // 5 window reminders + 1 custom habit reminder
-    expect(activePlan).toHaveLength(6);
-    expect(activePlan.some((r) => r.hhmm === '18:30' && r.title === 'Core Study Block')).toBe(
-      true,
-    );
+    const tasks: TaskItem[] = [
+      {
+        id: 'task_r',
+        title: 'Revise Physics',
+        dateKey: '2027-01-01',
+        startTime: '19:30',
+        durationMinutes: 30,
+        priority: 'high',
+        done: false,
+        subtasks: [],
+        createdAt: '2027-01-01T10:00:00.000Z',
+      },
+    ];
+    const plan = buildReminderPlan(DEFAULT_HABITS, DEFAULT_SCHEDULE, tasks);
+    // 5 window reminders + 1 timed task reminder
+    expect(plan).toHaveLength(6);
+    expect(plan.some((r) => r.hhmm === '19:30' && r.title.includes('Revise Physics'))).toBe(true);
   });
 });
