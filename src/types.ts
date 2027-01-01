@@ -11,6 +11,25 @@ export type TabId = 'today' | 'stats' | 'routine';
 
 export type HapticStyle = 'light' | 'medium' | 'success';
 
+export type HabitIconId =
+  | 'droplet'
+  | 'bed'
+  | 'brush'
+  | 'bowl'
+  | 'sparkle'
+  | 'bottle'
+  | 'home'
+  | 'dumbbell'
+  | 'peanut'
+  | 'book'
+  | 'chart'
+  | 'gamepad'
+  | 'moon'
+  | 'shield'
+  | 'bolt'
+  | 'clock'
+  | 'flame';
+
 export interface HabitBadgeRule {
   label: string;
   /** Weekdays 0=Sun .. 6=Sat when badge is shown */
@@ -25,6 +44,8 @@ export interface Habit {
   cadence: number[];
   normalTarget: string;
   lowEnergyTarget: string;
+  shortHint?: string;
+  icon?: HabitIconId;
   timerMinutes?: number;
   targetCount?: number;
   optional?: boolean;
@@ -36,6 +57,7 @@ export interface Habit {
 export interface HabitLogEntry {
   status: CompletionStatus;
   count?: number;
+  focusMinutes?: number;
   updatedAt?: string;
 }
 
@@ -156,6 +178,7 @@ export interface HabitStatsSummary {
   low30d: number;
   scheduled30d: number;
   percent30d: number;
+  focusMinutes30d?: number;
 }
 
 export interface DetailedStatsReport {
@@ -171,4 +194,50 @@ export interface DetailedStatsReport {
   windowAdherence: WindowAdherence[];
   habitBreakdown: HabitStatsSummary[];
   heatmap: AlignedHeatmapData;
+}
+
+export interface FocusSession {
+  habitId: string | null;
+  title: string;
+  subtitle: string;
+  totalSeconds: number;
+  remainingSeconds: number;
+  isRunning: boolean;
+  /** Epoch ms when timer completes while running (survives screen lock). */
+  endAtMs: number | null;
+  /** Wall-clock seconds completed in this session before logging. */
+  elapsedSeconds: number;
+  isExpanded: boolean;
+}
+
+export interface WeekStripDay {
+  dateKey: string;
+  shortLabel: string;
+  dayNumber: number;
+  percent: number;
+  isToday: boolean;
+  isSelected: boolean;
+  isFuture: boolean;
+  hasActivity: boolean;
+}
+
+export interface WeekBarPoint {
+  dateKey: string;
+  label: string;
+  percent: number;
+  doneCount: number;
+  lowCount: number;
+  scheduledCount: number;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+export interface OutcomeSplit30d {
+  done: number;
+  low: number;
+  missed: number;
+  total: number;
+  donePct: number;
+  lowPct: number;
+  missedPct: number;
 }
