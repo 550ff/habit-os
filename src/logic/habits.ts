@@ -2,9 +2,11 @@ import type {
   CompletionStatus,
   DayCompletionStats,
   Habit,
+  HabitIconId,
   HabitLogEntry,
   HeatmapCell,
   LogsByDate,
+  WeekStripDay,
   WindowId,
   WindowMeta,
 } from '../types';
@@ -36,6 +38,7 @@ export const WINDOW_BY_ID: Record<WindowId, WindowMeta> = WINDOWS.reduce(
 );
 
 const WEEKDAY_SHORT = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const WEEKDAY_SINGLE = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const MONTH_SHORT = [
   'JAN',
   'FEB',
@@ -109,6 +112,22 @@ export function formatDisplayDate(dateKey: string): string {
   return `${WEEKDAY_SHORT[d.getDay()]}, ${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
 }
 
+/** Formats YYYY-MM-DD as e.g. "Friday, Jan 1" for large iOS kickers. */
+export function formatFriendlyDate(dateKey: string): string {
+  const d = parseLocalDateKey(dateKey);
+  const fullDays = [
+    'Sunday',
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+  ];
+  const month = getMonthShortLabel(dateKey);
+  return `${fullDays[d.getDay()]}, ${month} ${d.getDate()}`;
+}
+
 /** Maps a local hour (0..23) to the active time-of-day window. */
 export function getCurrentWindow(hour: number): WindowId {
   const h = ((Math.floor(hour) % 24) + 24) % 24;
@@ -147,6 +166,28 @@ export function getContextualBadges(habit: Habit, dateKey: string): string[] {
   return habit.badges
     .filter((rule) => rule.weekdays.includes(weekday))
     .map((rule) => rule.label);
+}
+
+export function resolveHabitIcon(habit: Habit): HabitIconId {
+  if (habit.icon) return habit.icon;
+  const id = habit.id.toLowerCase();
+  const title = habit.title.toLowerCase();
+  if (id.includes('water') || title.includes('water')) return 'droplet';
+  if (id.includes('hydrat') || title.includes('hydrat')) return 'bottle';
+  if (id.includes('bed') || title.includes('bed')) return 'bed';
+  if (id.includes('brush') || title.includes('brush')) return 'brush';
+  if (id.includes('oat') || title.includes('breakfast') || title.includes('meal')) return 'bowl';
+  if (id.includes('groom') || id.includes('skin') || title.includes('skin')) return 'sparkle';
+  if (id.includes('college') || title.includes('reset')) return 'home';
+  if (id.includes('workout') || title.includes('gym') || title.includes('train')) return 'dumbbell';
+  if (id.includes('fuel') || title.includes('peanut') || title.includes('protein')) return 'peanut';
+  if (id.includes('study') || title.includes('read') || title.includes('exam')) return 'book';
+  if (id.includes('market') || title.includes('chart') || title.includes('trade')) return 'chart';
+  if (id.includes('gam') || title.includes('chill') || title.includes('squad')) return 'gamepad';
+  if (id.includes('pillow') || title.includes('phone') || title.includes('screen')) return 'shield';
+  if (id.includes('sleep') || title.includes('night') || title.includes('rest')) return 'moon';
+  if (habit.timerMinutes) return 'clock';
+  return 'flame';
 }
 
 export function formatCadenceLabel(cadence: number[]): string {
@@ -189,6 +230,10 @@ export function setEntryStatus(
 ): LogsByDate {
   const prevDay = logs[dateKey] ?? {};
   const prevEntry = prevDay[habit.id];
+  const prevFocus =
+    prevEntry?.focusMinutes && prevEntry.focusMinutes > 0
+      ? prevEntry.focusMinutes
+      : undefined;
 
   let nextCount = prevEntry?.count;
   if (typeof habit.targetCount === 'number' && habit.targetCount > 0) {
@@ -206,12 +251,15 @@ export function setEntryStatus(
   }
 
   const nextDay = { ...prevDay };
-  if (status === 'none' && (!nextCount || nextCount === 0)) {
+  if (status === 'none' && (!nextCount || nextCount === 0) && !prevFocus) {
     delete nextDay[habit.id];
   } else {
     nextDay[habit.id] = {
       status,
-      ...(typeof nextCount === 'number' ? { count: nextCount } : {}),
+      ...(typeof nextCount === 'number' && nextCount > 0
+        ? { count: nextCount }
+        : {}),
+      ...(prevFocus ? { focusMinutes: prevFocus } : {}),
       ...(nowIso ? { updatedAt: nowIso } : {}),
     };
   }
@@ -223,6 +271,39 @@ export function setEntryStatus(
     nextLogs[dateKey] = nextDay;
   }
   return nextLogs;
+}
+
+/** Logs focus session minutes against a habit and optionally updates status. */
+export function addFocusMinutes(
+  logs: LogsByDate,
+  dateKey: string,
+  habit: Habit,
+  minutes: number,
+  markStatus?: CompletionStatus,
+  nowIso?: string,
+): LogsByDate {
+  const addMins = Math.max(0, Math.round(minutes));
+  let base = logs;
+  if (markStatus) {
+    base = setEntryStatus(base, dateKey, habit, markStatus, nowIso);
+  }
+  if (addMins <= 0) return base;
+
+  const prevDay = base[dateKey] ?? {};
+  const prevEntry = prevDay[habit.id] ?? { status: 'none' as CompletionStatus };
+  const nextFocus = Math.min(1440, (prevEntry.focusMinutes ?? 0) + addMins);
+
+  return {
+    ...base,
+    [dateKey]: {
+      ...prevDay,
+      [habit.id]: {
+        ...prevEntry,
+        focusMinutes: nextFocus,
+        ...(nowIso ? { updatedAt: nowIso } : {}),
+      },
+    },
+  };
 }
 
 export function setBatchLowStatus(
@@ -251,6 +332,8 @@ export function incrementHabitCount(
 ): LogsByDate {
   const target = habit.targetCount ?? 1;
   const prev = getEntry(logs, dateKey, habit.id);
+  const prevFocus =
+    prev.focusMinutes && prev.focusMinutes > 0 ? prev.focusMinutes : undefined;
   const current = clampHabitCount(
     prev.count ?? (prev.status === 'done' ? target : 0),
     target,
@@ -264,12 +347,13 @@ export function incrementHabitCount(
   const prevDay = logs[dateKey] ?? {};
   const nextDay = { ...prevDay };
 
-  if (nextCount === 0) {
+  if (nextCount === 0 && !prevFocus) {
     delete nextDay[habit.id];
   } else {
     nextDay[habit.id] = {
       status: nextStatus,
-      count: nextCount,
+      ...(nextCount > 0 ? { count: nextCount } : {}),
+      ...(prevFocus ? { focusMinutes: prevFocus } : {}),
       ...(nowIso ? { updatedAt: nowIso } : {}),
     };
   }
@@ -382,6 +466,37 @@ export function getDayCompletionStats(
     score,
     percent,
   };
+}
+
+/** Builds a Monday–Sunday 7-day strip containing `anchorDateKey`. */
+export function getWeekStripDays(
+  habits: Habit[],
+  logs: LogsByDate,
+  anchorDateKey: string,
+  selectedDateKey: string,
+  todayKey: string,
+): WeekStripDay[] {
+  const monIndex = (getWeekdayFromDateKey(anchorDateKey) + 6) % 7;
+  const mondayKey = shiftDateKey(anchorDateKey, -monIndex);
+  const items: WeekStripDay[] = [];
+
+  for (let i = 0; i < 7; i++) {
+    const dateKey = shiftDateKey(mondayKey, i);
+    const d = parseLocalDateKey(dateKey);
+    const stats = getDayCompletionStats(habits, logs, dateKey);
+    items.push({
+      dateKey,
+      shortLabel: WEEKDAY_SINGLE[d.getDay()],
+      dayNumber: d.getDate(),
+      percent: stats.percent,
+      isToday: dateKey === todayKey,
+      isSelected: dateKey === selectedDateKey,
+      isFuture: dateKey > todayKey,
+      hasActivity: stats.doneCount + stats.lowCount > 0,
+    });
+  }
+
+  return items;
 }
 
 /**

@@ -6,6 +6,8 @@ import type {
   HabitStatsSummary,
   LogsByDate,
   MonthLabelPos,
+  OutcomeSplit30d,
+  WeekBarPoint,
   WindowAdherence,
 } from '../types';
 import {
@@ -34,7 +36,6 @@ export function generateAlignedHeatmap12Weeks(
   logs: LogsByDate,
   asOfDateKey: string,
 ): AlignedHeatmapData {
-  // Convert JS weekday (0=Sun..6=Sat) to Monday-based index (0=Mon..6=Sun).
   const todayMonIndex = (getWeekdayFromDateKey(asOfDateKey) + 6) % 7;
   const currentWeekMonday = shiftDateKey(asOfDateKey, -todayMonIndex);
   const startMonday = shiftDateKey(currentWeekMonday, -11 * 7);
@@ -48,7 +49,6 @@ export function generateAlignedHeatmap12Weeks(
     const columnCells: AlignedHeatmapCell[] = [];
     const colStartKey = shiftDateKey(startMonday, col * 7);
 
-    // Label month when first day of week starts a new month (or col 0).
     let labelKey = colStartKey;
     for (let r = 0; r < 7; r++) {
       const candidate = shiftDateKey(colStartKey, r);
@@ -118,6 +118,97 @@ export function getLifetimeLogTotals(
   return { totalCompletions, activeDays };
 }
 
+export function getTotalFocusMinutes(
+  logs: LogsByDate,
+  activeHabitIds?: Set<string>,
+): number {
+  let total = 0;
+  for (const [dateKey, day] of Object.entries(logs)) {
+    if (!isValidDateKey(dateKey)) continue;
+    for (const [habitId, entry] of Object.entries(day)) {
+      if (activeHabitIds && !activeHabitIds.has(habitId)) continue;
+      if (entry.focusMinutes && entry.focusMinutes > 0) {
+        total += entry.focusMinutes;
+      }
+    }
+  }
+  return total;
+}
+
+export function formatFocusTotal(minutes: number): string {
+  const safe = Math.max(0, Math.round(minutes));
+  if (safe < 60) return `${safe}m`;
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+export function getWeeklyBarData(
+  habits: Habit[],
+  logs: LogsByDate,
+  asOfDateKey: string,
+  todayKey: string,
+): WeekBarPoint[] {
+  const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const monIndex = (getWeekdayFromDateKey(asOfDateKey) + 6) % 7;
+  const monday = shiftDateKey(asOfDateKey, -monIndex);
+  const points: WeekBarPoint[] = [];
+
+  for (let i = 0; i < 7; i++) {
+    const dateKey = shiftDateKey(monday, i);
+    const isFuture = dateKey > todayKey;
+    const stats = isFuture
+      ? { percent: 0, doneCount: 0, lowCount: 0, scheduledCount: 0 }
+      : getDayCompletionStats(habits, logs, dateKey);
+    points.push({
+      dateKey,
+      label: labels[i],
+      percent: stats.percent,
+      doneCount: stats.doneCount,
+      lowCount: stats.lowCount,
+      scheduledCount: stats.scheduledCount,
+      isToday: dateKey === todayKey,
+      isFuture,
+    });
+  }
+
+  return points;
+}
+
+export function getOutcomeSplit30d(
+  habits: Habit[],
+  logs: LogsByDate,
+  asOfDateKey: string,
+  days = 30,
+): OutcomeSplit30d {
+  const activeHabits = habits.filter(isHabitEnabled);
+  let done = 0;
+  let low = 0;
+  let missed = 0;
+
+  for (let i = 0; i < days; i++) {
+    const dateKey = shiftDateKey(asOfDateKey, -i);
+    for (const habit of activeHabits) {
+      if (habit.optional || !isHabitScheduledOnDate(habit, dateKey)) continue;
+      const status = getEntry(logs, dateKey, habit.id).status;
+      if (status === 'done') done += 1;
+      else if (status === 'low') low += 1;
+      else missed += 1;
+    }
+  }
+
+  const total = done + low + missed;
+  if (total === 0) {
+    return { done: 0, low: 0, missed: 0, total: 0, donePct: 0, lowPct: 0, missedPct: 100 };
+  }
+
+  const donePct = Math.round((done / total) * 100);
+  const lowPct = Math.round((low / total) * 100);
+  const missedPct = Math.max(0, 100 - donePct - lowPct);
+
+  return { done, low, missed, total, donePct, lowPct, missedPct };
+}
+
 export function getWindowAdherence(
   habits: Habit[],
   logs: LogsByDate,
@@ -182,16 +273,20 @@ export function getHabitBreakdown30d(
     let done30d = 0;
     let low30d = 0;
     let score = 0;
+    let focusMinutes30d = 0;
 
     for (let i = 0; i < days; i++) {
       const dateKey = shiftDateKey(asOfDateKey, -i);
+      const entry = getEntry(logs, dateKey, habit.id);
+      if (entry.focusMinutes && entry.focusMinutes > 0) {
+        focusMinutes30d += entry.focusMinutes;
+      }
       if (!isHabitScheduledOnDate(habit, dateKey)) continue;
       scheduled30d += 1;
-      const status = getEntry(logs, dateKey, habit.id).status;
-      if (status === 'done') {
+      if (entry.status === 'done') {
         done30d += 1;
         score += 1;
-      } else if (status === 'low') {
+      } else if (entry.status === 'low') {
         low30d += 1;
         score += 0.5;
       }
@@ -208,10 +303,10 @@ export function getHabitBreakdown30d(
       low30d,
       scheduled30d,
       percent30d,
+      focusMinutes30d,
     };
   });
 
-  // Weakest consistency first so skipped habits surface immediately.
   return items.sort((a, b) => {
     if (a.percent30d !== b.percent30d) return a.percent30d - b.percent30d;
     if (a.streak !== b.streak) return a.streak - b.streak;

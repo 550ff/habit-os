@@ -1,6 +1,8 @@
 import { computeWindowSlots, formatMinutesToHHMM, parseTimeToMinutes } from '../logic/schedule';
 import type { Habit, HapticStyle, ScheduleSettings } from '../types';
 
+const CHANNEL_ID = 'habitos_reminders';
+
 interface CapacitorHapticsPlugin {
   impact?: (opts: { style: 'LIGHT' | 'MEDIUM' | 'HEAVY' }) => Promise<void>;
   notification?: (opts: { type: 'SUCCESS' | 'WARNING' | 'ERROR' }) => Promise<void>;
@@ -10,18 +12,36 @@ interface CapacitorLocalNotification {
   id: number;
   title: string;
   body: string;
-  schedule: {
-    on: { hour: number; minute: number };
-    repeats: true;
-    allowWhileIdle?: boolean;
-  };
+  channelId?: string;
+  schedule:
+    | {
+        on: { hour: number; minute: number };
+        repeats: true;
+        allowWhileIdle?: boolean;
+      }
+    | {
+        at: Date;
+        allowWhileIdle?: boolean;
+      };
 }
 
 interface CapacitorLocalNotificationsPlugin {
   requestPermissions?: () => Promise<{ display: string }>;
+  createChannel?: (opts: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: number;
+    vibration?: boolean;
+  }) => Promise<void>;
   getPending?: () => Promise<{ notifications: { id: number }[] }>;
   cancel?: (opts: { notifications: { id: number }[] }) => Promise<void>;
   schedule?: (opts: { notifications: CapacitorLocalNotification[] }) => Promise<void>;
+}
+
+interface CapacitorStatusBarPlugin {
+  setBackgroundColor?: (opts: { color: string }) => Promise<void>;
+  setStyle?: (opts: { style: 'DARK' | 'LIGHT' | 'DEFAULT' }) => Promise<void>;
 }
 
 interface CapacitorGlobal {
@@ -29,6 +49,7 @@ interface CapacitorGlobal {
   Plugins?: {
     Haptics?: CapacitorHapticsPlugin;
     LocalNotifications?: CapacitorLocalNotificationsPlugin;
+    StatusBar?: CapacitorStatusBarPlugin;
   };
 }
 
@@ -56,14 +77,25 @@ export function isNativeCapacitor(): boolean {
   return Boolean(cap?.isNativePlatform?.());
 }
 
+/** Ensures Android status bar stays pitch OLED black with light icons. */
+export function syncStatusBarDark(): void {
+  const bar = getCapacitor()?.Plugins?.StatusBar;
+  if (!bar) return;
+  try {
+    void bar.setBackgroundColor?.({ color: '#000000' });
+    void bar.setStyle?.({ style: 'DARK' });
+  } catch {
+    // Safe no-op outside native StatusBar plugin.
+  }
+}
+
 /**
  * Triggers crisp haptic feedback.
  * Uses Capacitor Haptics in the Android APK; falls back to navigator.vibrate
  * on Android Chrome / no-op on desktop browsers.
  */
 export function triggerHaptic(style: HapticStyle): void {
-  const cap = getCapacitor();
-  const haptics = cap?.Plugins?.Haptics;
+  const haptics = getCapacitor()?.Plugins?.Haptics;
 
   if (haptics) {
     try {
@@ -84,9 +116,9 @@ export function triggerHaptic(style: HapticStyle): void {
 
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      if (style === 'success') navigator.vibrate([10, 36, 14]);
+      if (style === 'success') navigator.vibrate([10, 32, 14]);
       else if (style === 'medium') navigator.vibrate(14);
-      else navigator.vibrate(8);
+      else navigator.vibrate(7);
     }
   } catch {
     // Safe no-op in unsupported browsers.
@@ -104,7 +136,6 @@ export function buildReminderPlan(
   const slots = computeWindowSlots(schedule);
   let nextId = 1001;
 
-  // Block-level reminders at the start of each active window.
   for (const slot of slots) {
     const windowHabits = habits.filter(
       (h) => h.enabled !== false && h.window === slot.id,
@@ -123,7 +154,6 @@ export function buildReminderPlan(
     });
   }
 
-  // Per-habit exact custom reminder times.
   for (const habit of habits) {
     if (habit.enabled === false || !habit.reminderTime) continue;
     const mins = parseTimeToMinutes(habit.reminderTime, -1);
@@ -143,16 +173,30 @@ export function buildReminderPlan(
   return reminders;
 }
 
+async function ensureReminderChannel(plugin: CapacitorLocalNotificationsPlugin): Promise<void> {
+  if (!plugin.createChannel) return;
+  try {
+    await plugin.createChannel({
+      id: CHANNEL_ID,
+      name: 'Habit OS Reminders',
+      description: 'Daily schedule block and habit alerts',
+      importance: 4,
+      vibration: true,
+    });
+  } catch {
+    // Ignore channel creation error on non-Android platforms.
+  }
+}
+
 /**
  * Syncs repeating local notifications inside Capacitor Android.
- * Safe no-op in regular browsers.
+ * Creates notification channel for Android 8–15 compatibility.
  */
 export async function syncDailyReminders(
   habits: Habit[],
   schedule: ScheduleSettings,
 ): Promise<{ synced: number; mode: 'native' | 'web-noop' | 'disabled' }> {
-  const cap = getCapacitor();
-  const plugin = cap?.Plugins?.LocalNotifications;
+  const plugin = getCapacitor()?.Plugins?.LocalNotifications;
 
   if (!schedule.notificationsEnabled) {
     if (plugin?.getPending && plugin.cancel) {
@@ -184,6 +228,8 @@ export async function syncDailyReminders(
       }
     }
 
+    await ensureReminderChannel(plugin);
+
     if (plugin.getPending && plugin.cancel) {
       const pending = await plugin.getPending();
       if (pending.notifications.length > 0) {
@@ -198,6 +244,7 @@ export async function syncDailyReminders(
         id: item.id,
         title: item.title,
         body: item.body,
+        channelId: CHANNEL_ID,
         schedule: {
           on: { hour: item.hour, minute: item.minute },
           repeats: true,
@@ -210,4 +257,58 @@ export async function syncDailyReminders(
   } catch {
     return { synced: 0, mode: 'web-noop' };
   }
+}
+
+/** Sends a 2-second test notification to verify Android permissions live. */
+export async function sendTestNotification(): Promise<{
+  ok: boolean;
+  mode: 'native' | 'web' | 'denied' | 'unsupported';
+}> {
+  const plugin = getCapacitor()?.Plugins?.LocalNotifications;
+  if (plugin?.schedule) {
+    try {
+      if (plugin.requestPermissions) {
+        const perm = await plugin.requestPermissions();
+        if (perm.display !== 'granted') {
+          return { ok: false, mode: 'denied' };
+        }
+      }
+      await ensureReminderChannel(plugin);
+      await plugin.schedule({
+        notifications: [
+          {
+            id: 9999,
+            title: 'Habit OS Ready',
+            body: 'Daily reminders are active on this device.',
+            channelId: CHANNEL_ID,
+            schedule: {
+              at: new Date(Date.now() + 2000),
+              allowWhileIdle: true,
+            },
+          },
+        ],
+      });
+      return { ok: true, mode: 'native' };
+    } catch {
+      return { ok: false, mode: 'unsupported' };
+    }
+  }
+
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    try {
+      const perm =
+        Notification.permission === 'granted'
+          ? 'granted'
+          : await Notification.requestPermission();
+      if (perm !== 'granted') return { ok: false, mode: 'denied' };
+      new Notification('Habit OS Ready', {
+        body: 'Preview alerts enabled in browser.',
+      });
+      return { ok: true, mode: 'web' };
+    } catch {
+      return { ok: false, mode: 'unsupported' };
+    }
+  }
+
+  return { ok: false, mode: 'unsupported' };
 }

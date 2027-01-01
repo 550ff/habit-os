@@ -11,6 +11,7 @@ import type {
   CompletionStatus,
   Habit,
   HabitBadgeRule,
+  HabitIconId,
   HabitLogEntry,
   HabitStoreState,
   LogsByDate,
@@ -27,6 +28,26 @@ const VALID_WINDOWS = new Set<WindowId>([
   'afternoon',
   'evening',
   'night',
+]);
+
+const VALID_ICONS = new Set<HabitIconId>([
+  'droplet',
+  'bed',
+  'brush',
+  'bowl',
+  'sparkle',
+  'bottle',
+  'home',
+  'dumbbell',
+  'peanut',
+  'book',
+  'chart',
+  'gamepad',
+  'moon',
+  'shield',
+  'bolt',
+  'clock',
+  'flame',
 ]);
 
 const VALID_STATUSES = new Set<CompletionStatus>(['none', 'low', 'done']);
@@ -106,6 +127,14 @@ function sanitizeHabit(raw: unknown): Habit | null {
     lowEnergyTarget,
   };
 
+  if (typeof raw.shortHint === 'string' && raw.shortHint.trim()) {
+    habit.shortHint = raw.shortHint.trim().slice(0, 48);
+  }
+
+  if (typeof raw.icon === 'string' && VALID_ICONS.has(raw.icon as HabitIconId)) {
+    habit.icon = raw.icon as HabitIconId;
+  }
+
   if (
     typeof raw.timerMinutes === 'number' &&
     Number.isFinite(raw.timerMinutes) &&
@@ -167,12 +196,20 @@ function sanitizeLogs(rawLogs: unknown): LogsByDate | null {
       ) {
         entry.count = Math.round(entryRaw.count);
       }
+      if (
+        typeof entryRaw.focusMinutes === 'number' &&
+        Number.isFinite(entryRaw.focusMinutes) &&
+        entryRaw.focusMinutes > 0
+      ) {
+        entry.focusMinutes = Math.min(1440, Math.round(entryRaw.focusMinutes));
+      }
       if (typeof entryRaw.updatedAt === 'string' && entryRaw.updatedAt.trim()) {
         entry.updatedAt = entryRaw.updatedAt;
       }
       if (
         entry.status !== 'none' ||
-        (entry.count !== undefined && entry.count > 0)
+        (entry.count !== undefined && entry.count > 0) ||
+        (entry.focusMinutes !== undefined && entry.focusMinutes > 0)
       ) {
         cleanDay[habitId] = entry;
       }
@@ -282,7 +319,6 @@ export function loadState(): HabitStoreState {
       if (result.ok) return result.state;
     }
 
-    // Automatic backward-compatible migration from Milestone 1 (v1).
     const rawV1 = window.localStorage.getItem(LEGACY_STORAGE_KEY_V1);
     if (rawV1) {
       const migrated = importStateFromJson(rawV1);
