@@ -1,5 +1,5 @@
 import { computeWindowSlots, formatMinutesToHHMM, parseTimeToMinutes } from '../logic/schedule';
-import type { Habit, HapticStyle, ScheduleSettings } from '../types';
+import type { Habit, HapticStyle, ScheduleSettings, TaskItem } from '../types';
 
 const CHANNEL_ID = 'habitos_reminders';
 
@@ -89,11 +89,6 @@ export function syncStatusBarDark(): void {
   }
 }
 
-/**
- * Triggers crisp haptic feedback.
- * Uses Capacitor Haptics in the Android APK; falls back to navigator.vibrate
- * on Android Chrome / no-op on desktop browsers.
- */
 export function triggerHaptic(style: HapticStyle): void {
   const haptics = getCapacitor()?.Plugins?.Haptics;
 
@@ -116,7 +111,7 @@ export function triggerHaptic(style: HapticStyle): void {
 
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      if (style === 'success') navigator.vibrate([10, 32, 14]);
+      if (style === 'success') navigator.vibrate([10, 30, 14]);
       else if (style === 'medium') navigator.vibrate(14);
       else navigator.vibrate(7);
     }
@@ -125,10 +120,11 @@ export function triggerHaptic(style: HapticStyle): void {
   }
 }
 
-/** Builds deterministic daily reminder schedule for active blocks and timed habits. */
+/** Builds deterministic daily reminder schedule for active blocks, habits & timed tasks. */
 export function buildReminderPlan(
   habits: Habit[],
   schedule: ScheduleSettings,
+  tasks: TaskItem[] = [],
 ): PlannedReminder[] {
   if (!schedule.notificationsEnabled) return [];
 
@@ -170,6 +166,20 @@ export function buildReminderPlan(
     });
   }
 
+  for (const task of tasks) {
+    if (task.done || !task.startTime) continue;
+    const mins = parseTimeToMinutes(task.startTime, -1);
+    if (mins < 0) continue;
+    reminders.push({
+      id: nextId++,
+      title: `Task · ${task.title}`,
+      body: `${task.durationMinutes}m scheduled at ${formatMinutesToHHMM(mins)}.`,
+      hour: Math.floor(mins / 60),
+      minute: mins % 60,
+      hhmm: formatMinutesToHHMM(mins),
+    });
+  }
+
   return reminders;
 }
 
@@ -179,7 +189,7 @@ async function ensureReminderChannel(plugin: CapacitorLocalNotificationsPlugin):
     await plugin.createChannel({
       id: CHANNEL_ID,
       name: 'Habit OS Reminders',
-      description: 'Daily schedule block and habit alerts',
+      description: 'Daily schedule block, habit & task alerts',
       importance: 4,
       vibration: true,
     });
@@ -188,13 +198,10 @@ async function ensureReminderChannel(plugin: CapacitorLocalNotificationsPlugin):
   }
 }
 
-/**
- * Syncs repeating local notifications inside Capacitor Android.
- * Creates notification channel for Android 8–15 compatibility.
- */
 export async function syncDailyReminders(
   habits: Habit[],
   schedule: ScheduleSettings,
+  tasks: TaskItem[] = [],
 ): Promise<{ synced: number; mode: 'native' | 'web-noop' | 'disabled' }> {
   const plugin = getCapacitor()?.Plugins?.LocalNotifications;
 
@@ -214,7 +221,7 @@ export async function syncDailyReminders(
     return { synced: 0, mode: 'disabled' };
   }
 
-  const plan = buildReminderPlan(habits, schedule);
+  const plan = buildReminderPlan(habits, schedule, tasks);
 
   if (!plugin?.schedule) {
     return { synced: 0, mode: 'web-noop' };
@@ -259,7 +266,6 @@ export async function syncDailyReminders(
   }
 }
 
-/** Sends a 2-second test notification to verify Android permissions live. */
 export async function sendTestNotification(): Promise<{
   ok: boolean;
   mode: 'native' | 'web' | 'denied' | 'unsupported';

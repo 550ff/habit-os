@@ -4,6 +4,7 @@ import type {
   Habit,
   HabitIconId,
   HabitLogEntry,
+  HabitStep,
   HeatmapCell,
   LogsByDate,
   WeekStripDay,
@@ -12,12 +13,12 @@ import type {
 } from '../types';
 
 export const WINDOWS: WindowMeta[] = [
-  { id: 'morning', label: 'Morning', pillLabel: 'MORNING', timeHint: '5–11 AM' },
+  { id: 'morning', label: 'Morning', pillLabel: 'MORNING', timeHint: '7–9:30 AM' },
   {
     id: 'midday',
     label: 'Mid-Day / College',
     pillLabel: 'COLLEGE',
-    timeHint: '11 AM–4 PM',
+    timeHint: '9:30 AM–4 PM',
   },
   {
     id: 'afternoon',
@@ -26,7 +27,7 @@ export const WINDOWS: WindowMeta[] = [
     timeHint: '4–6 PM',
   },
   { id: 'evening', label: 'Evening', pillLabel: 'EVENING', timeHint: '6–10 PM' },
-  { id: 'night', label: 'Night', pillLabel: 'NIGHT', timeHint: '10 PM–5 AM' },
+  { id: 'night', label: 'Night', pillLabel: 'NIGHT', timeHint: '10–11:30 PM' },
 ];
 
 export const WINDOW_BY_ID: Record<WindowId, WindowMeta> = WINDOWS.reduce(
@@ -168,6 +169,15 @@ export function getContextualBadges(habit: Habit, dateKey: string): string[] {
     .map((rule) => rule.label);
 }
 
+/** Returns only the ordered micro-steps that apply on the given date's weekday. */
+export function getStepsForDate(habit: Habit, dateKey: string): HabitStep[] {
+  if (!habit.steps || habit.steps.length === 0) return [];
+  const weekday = getWeekdayFromDateKey(dateKey);
+  return habit.steps.filter(
+    (s) => !s.weekdays || s.weekdays.length === 0 || s.weekdays.includes(weekday),
+  );
+}
+
 export function resolveHabitIcon(habit: Habit): HabitIconId {
   if (habit.icon) return habit.icon;
   const id = habit.id.toLowerCase();
@@ -177,6 +187,11 @@ export function resolveHabitIcon(habit: Habit): HabitIconId {
   if (id.includes('bed') || title.includes('bed')) return 'bed';
   if (id.includes('brush') || title.includes('brush')) return 'brush';
   if (id.includes('oat') || title.includes('breakfast') || title.includes('meal')) return 'bowl';
+  if (id.includes('lunch') || id.includes('dinner')) return 'utensils';
+  if (id.includes('walk') || title.includes('walk')) return 'walk';
+  if (id.includes('note') || title.includes('lecture')) return 'note';
+  if (id.includes('break') || title.includes('posture')) return 'sun';
+  if (id.includes('prep') || id.includes('plan')) return 'list';
   if (id.includes('groom') || id.includes('skin') || title.includes('skin')) return 'sparkle';
   if (id.includes('college') || title.includes('reset')) return 'home';
   if (id.includes('workout') || title.includes('gym') || title.includes('train')) return 'dumbbell';
@@ -250,8 +265,23 @@ export function setEntryStatus(
     }
   }
 
+  let nextSteps = prevEntry?.completedStepIds;
+  const activeSteps = getStepsForDate(habit, dateKey);
+  if (activeSteps.length > 0) {
+    if (status === 'done') {
+      nextSteps = activeSteps.map((s) => s.id);
+    } else if (status === 'none') {
+      nextSteps = undefined;
+    }
+  }
+
   const nextDay = { ...prevDay };
-  if (status === 'none' && (!nextCount || nextCount === 0) && !prevFocus) {
+  if (
+    status === 'none' &&
+    (!nextCount || nextCount === 0) &&
+    !prevFocus &&
+    (!nextSteps || nextSteps.length === 0)
+  ) {
     delete nextDay[habit.id];
   } else {
     nextDay[habit.id] = {
@@ -260,6 +290,78 @@ export function setEntryStatus(
         ? { count: nextCount }
         : {}),
       ...(prevFocus ? { focusMinutes: prevFocus } : {}),
+      ...(nextSteps && nextSteps.length > 0
+        ? { completedStepIds: nextSteps }
+        : {}),
+      ...(nowIso ? { updatedAt: nowIso } : {}),
+    };
+  }
+
+  const nextLogs = { ...logs };
+  if (Object.keys(nextDay).length === 0) {
+    delete nextLogs[dateKey];
+  } else {
+    nextLogs[dateKey] = nextDay;
+  }
+  return nextLogs;
+}
+
+/**
+ * Toggles a single step inside a habit for a given day.
+ * Completing every active step for that weekday automatically marks the habit `'done'`.
+ * Partial steps keep the habit in `'low'` (streak-safe progress) or `'none'` if cleared.
+ */
+export function toggleHabitStep(
+  logs: LogsByDate,
+  dateKey: string,
+  habit: Habit,
+  stepId: string,
+  nowIso?: string,
+): LogsByDate {
+  const activeSteps = getStepsForDate(habit, dateKey);
+  const validIds = new Set(activeSteps.map((s) => s.id));
+  const prevDay = logs[dateKey] ?? {};
+  const prevEntry = prevDay[habit.id];
+  const prevFocus =
+    prevEntry?.focusMinutes && prevEntry.focusMinutes > 0
+      ? prevEntry.focusMinutes
+      : undefined;
+
+  const currentSet = new Set(
+    (prevEntry?.completedStepIds ?? []).filter((id) => validIds.has(id)),
+  );
+  if (currentSet.has(stepId)) currentSet.delete(stepId);
+  else currentSet.add(stepId);
+
+  const nextStepIds = [...currentSet];
+  let nextStatus: CompletionStatus = 'none';
+  if (activeSteps.length > 0 && nextStepIds.length >= activeSteps.length) {
+    nextStatus = 'done';
+  } else if (nextStepIds.length > 0) {
+    nextStatus = prevEntry?.status === 'done' ? 'low' : 'low';
+  }
+
+  let nextCount = prevEntry?.count;
+  if (typeof habit.targetCount === 'number' && habit.targetCount > 0) {
+    nextCount = Math.min(habit.targetCount, nextStepIds.length);
+  }
+
+  const nextDay = { ...prevDay };
+  if (
+    nextStatus === 'none' &&
+    nextStepIds.length === 0 &&
+    !prevFocus &&
+    (!nextCount || nextCount === 0)
+  ) {
+    delete nextDay[habit.id];
+  } else {
+    nextDay[habit.id] = {
+      status: nextStatus,
+      ...(typeof nextCount === 'number' && nextCount > 0
+        ? { count: nextCount }
+        : {}),
+      ...(prevFocus ? { focusMinutes: prevFocus } : {}),
+      ...(nextStepIds.length > 0 ? { completedStepIds: nextStepIds } : {}),
       ...(nowIso ? { updatedAt: nowIso } : {}),
     };
   }
@@ -344,6 +446,12 @@ export function incrementHabitCount(
   if (nextCount >= target) nextStatus = 'done';
   else if (nextCount > 0) nextStatus = 'low';
 
+  const activeSteps = getStepsForDate(habit, dateKey);
+  const syncedSteps =
+    activeSteps.length === target
+      ? activeSteps.slice(0, nextCount).map((s) => s.id)
+      : prev.completedStepIds;
+
   const prevDay = logs[dateKey] ?? {};
   const nextDay = { ...prevDay };
 
@@ -354,6 +462,9 @@ export function incrementHabitCount(
       status: nextStatus,
       ...(nextCount > 0 ? { count: nextCount } : {}),
       ...(prevFocus ? { focusMinutes: prevFocus } : {}),
+      ...(syncedSteps && syncedSteps.length > 0
+        ? { completedStepIds: syncedSteps }
+        : {}),
       ...(nowIso ? { updatedAt: nowIso } : {}),
     };
   }
@@ -415,11 +526,6 @@ export function moveHabitWithinWindow(
   return next;
 }
 
-/**
- * Computes completion stats for a single day.
- * Low-energy ('low') counts as 0.5 toward the daily completion ring.
- * Optional habits add credit when completed without penalizing skipped days.
- */
 export function getDayCompletionStats(
   habits: Habit[],
   logs: LogsByDate,
@@ -468,7 +574,6 @@ export function getDayCompletionStats(
   };
 }
 
-/** Builds a Monday–Sunday 7-day strip containing `anchorDateKey`. */
 export function getWeekStripDays(
   habits: Habit[],
   logs: LogsByDate,
@@ -499,10 +604,6 @@ export function getWeekStripDays(
   return items;
 }
 
-/**
- * Returns whether all required scheduled habits on a day are 'done' or 'low'.
- * Returns null if no required habits are scheduled (rest day).
- */
 export function isDayStreakKept(
   habits: Habit[],
   logs: LogsByDate,
@@ -518,12 +619,6 @@ export function isDayStreakKept(
   });
 }
 
-/**
- * Per-habit streak ending on asOfDateKey.
- * - Rest (unscheduled) days are ignored and never break the streak.
- * - Both 'done' and 'low' preserve and increment the streak.
- * - An unlogged asOfDateKey (today in progress) does not immediately zero the streak.
- */
 export function getHabitStreak(
   habit: Habit,
   logs: LogsByDate,
@@ -602,7 +697,6 @@ export function getOverallStreaks(
   return { current, best: Math.max(best, current) };
 }
 
-/** Average daily completion percentage across the trailing `days` window. */
 export function getConsistencyPercent(
   habits: Habit[],
   logs: LogsByDate,
@@ -632,10 +726,6 @@ export function percentToHeatLevel(percent: number): 0 | 1 | 2 | 3 {
   return 3;
 }
 
-/**
- * Generates an 84-day (12-week) contribution heatmap ending on asOfDateKey,
- * ordered oldest -> newest.
- */
 export function generateHeatmap84(
   habits: Habit[],
   logs: LogsByDate,

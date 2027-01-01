@@ -7,9 +7,19 @@ export type WindowId =
 
 export type CompletionStatus = 'none' | 'low' | 'done';
 
-export type TabId = 'today' | 'stats' | 'routine';
+export type TabId = 'today' | 'tasks' | 'stats' | 'routine';
 
 export type HapticStyle = 'light' | 'medium' | 'success';
+
+export type TaskPriority = 'high' | 'normal' | 'low';
+
+export type ScheduledItemStatus =
+  | 'now'
+  | 'next'
+  | 'overdue'
+  | 'upcoming'
+  | 'done'
+  | 'low';
 
 export type HabitIconId =
   | 'droplet'
@@ -28,12 +38,25 @@ export type HabitIconId =
   | 'shield'
   | 'bolt'
   | 'clock'
-  | 'flame';
+  | 'flame'
+  | 'walk'
+  | 'note'
+  | 'utensils'
+  | 'sun'
+  | 'list';
 
 export interface HabitBadgeRule {
   label: string;
   /** Weekdays 0=Sun .. 6=Sat when badge is shown */
   weekdays: number[];
+}
+
+export interface HabitStep {
+  id: string;
+  label: string;
+  durationMin?: number;
+  /** Optional weekdays (0=Sun..6=Sat) when this step applies */
+  weekdays?: number[];
 }
 
 export interface Habit {
@@ -46,6 +69,12 @@ export interface Habit {
   lowEnergyTarget: string;
   shortHint?: string;
   icon?: HabitIconId;
+  /** Estimated duration in minutes used by auto-scheduler */
+  durationMinutes?: number;
+  /** Optional preferred start time anchor inside its window ("HH:MM") */
+  scheduledTime?: string;
+  /** Accurate ordered micro-steps for this habit */
+  steps?: HabitStep[];
   timerMinutes?: number;
   targetCount?: number;
   optional?: boolean;
@@ -58,12 +87,32 @@ export interface HabitLogEntry {
   status: CompletionStatus;
   count?: number;
   focusMinutes?: number;
+  completedStepIds?: string[];
   updatedAt?: string;
 }
 
 export type DayLogs = Record<string, HabitLogEntry>;
 
 export type LogsByDate = Record<string, DayLogs>;
+
+export interface TaskSubtask {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  dateKey: string; // YYYY-MM-DD
+  startTime?: string; // "HH:MM"
+  durationMinutes: number;
+  priority: TaskPriority;
+  done: boolean;
+  notes?: string;
+  subtasks: TaskSubtask[];
+  createdAt: string;
+}
 
 export interface ScheduleSettings {
   wakeTime: string;
@@ -74,10 +123,12 @@ export interface ScheduleSettings {
 }
 
 export interface HabitStoreState {
-  schemaVersion: 2;
+  schemaVersion: 3;
   habits: Habit[];
   logs: LogsByDate;
   schedule: ScheduleSettings;
+  tasks: TaskItem[];
+  scheduleShiftsByDate: Record<string, number>;
 }
 
 export interface WindowMeta {
@@ -97,6 +148,30 @@ export interface WindowSlot {
   rangeLabel: string;
   startLabel: string;
   endLabel: string;
+}
+
+export interface ScheduledItem {
+  kind: 'habit' | 'task';
+  key: string; // "habit:<id>" or "task:<id>"
+  windowId: WindowId;
+  startMinutes: number;
+  endMinutes: number;
+  durationMinutes: number;
+  startLabel: string;
+  endLabel: string;
+  rangeLabel: string;
+  state: ScheduledItemStatus;
+  habit?: Habit;
+  task?: TaskItem;
+}
+
+export interface ScheduledTimeline {
+  slots: WindowSlot[];
+  items: ScheduledItem[];
+  nowItem: ScheduledItem | null;
+  nextItem: ScheduledItem | null;
+  overdueItems: ScheduledItem[];
+  shiftMinutes: number;
 }
 
 export interface MissedWindowInfo {
@@ -198,14 +273,14 @@ export interface DetailedStatsReport {
 
 export interface FocusSession {
   habitId: string | null;
+  taskId: string | null;
   title: string;
   subtitle: string;
+  activeStepLabel?: string;
   totalSeconds: number;
   remainingSeconds: number;
   isRunning: boolean;
-  /** Epoch ms when timer completes while running (survives screen lock). */
   endAtMs: number | null;
-  /** Wall-clock seconds completed in this session before logging. */
   elapsedSeconds: number;
   isExpanded: boolean;
 }

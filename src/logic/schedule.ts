@@ -3,7 +3,11 @@ import type {
   Habit,
   LogsByDate,
   MissedWindowInfo,
+  ScheduledItem,
+  ScheduledItemStatus,
+  ScheduledTimeline,
   ScheduleSettings,
+  TaskItem,
   WindowId,
   WindowSlot,
 } from '../types';
@@ -73,6 +77,10 @@ function roundTo15(value: number): number {
   return Math.round(value / 15) * 15;
 }
 
+function roundTo5(value: number): number {
+  return Math.round(value / 5) * 5;
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -105,7 +113,6 @@ export function computeWindowSlots(schedule: ScheduleSettings): WindowSlot[] {
     sleep += 1440;
   }
 
-  // Ensure awake span is at least 5 hours (300m) so all 5 blocks fit cleanly.
   if (sleep - wake < 300) {
     sleep = wake + 300;
   }
@@ -137,7 +144,6 @@ export function computeWindowSlots(schedule: ScheduleSettings): WindowSlot[] {
     nightStart = sleep - nightDur;
   }
 
-  // Final strict monotonicity guard: cEnd < afternoonEnd < nightStart < sleep
   if (afternoonEnd >= nightStart - 30) {
     const mid = cEnd + Math.floor((sleep - cEnd) * 0.34);
     const late = cEnd + Math.floor((sleep - cEnd) * 0.68);
@@ -167,6 +173,244 @@ export function getWindowSlotMap(
   );
 }
 
+function findWindowForMinutes(slots: WindowSlot[], minutes: number): WindowId {
+  for (const slot of slots) {
+    if (minutes >= slot.startMinutes && minutes < slot.endMinutes) {
+      return slot.id;
+    }
+  }
+  return minutes < slots[0].startMinutes ? slots[0].id : slots[slots.length - 1].id;
+}
+
+/**
+ * Distributes every scheduled habit AND dated task into exact,
+ * non-overlapping minute-by-minute clock slots across the entire day.
+ * Automatically honors Wake/College/Sleep changes and optional late-day shift.
+ */
+export function computeScheduledTimeline(
+  habits: Habit[],
+  tasks: TaskItem[],
+  schedule: ScheduleSettings,
+  dateKey: string,
+  now: Date,
+  shiftMinutes = 0,
+): ScheduledTimeline {
+  const slots = computeWindowSlots(schedule);
+  const wake = slots[0].startMinutes;
+  const sleep = slots[slots.length - 1].endMinutes;
+  const todayKey = toLocalDateKey(now);
+  const isToday = dateKey === todayKey;
+
+  const rawNowMin = now.getHours() * 60 + now.getMinutes();
+  const evalMin = sleep > 1440 && rawNowMin < wake ? rawNowMin + 1440 : rawNowMin;
+
+  const scheduledHabits = getHabitsForDate(habits, dateKey);
+  const rawItems: ScheduledItem[] = [];
+
+  for (const slot of slots) {
+    const winHabits = scheduledHabits.filter((h) => h.window === slot.id);
+    if (winHabits.length === 0) continue;
+
+    const slotSpan = Math.max(15, slot.endMinutes - slot.startMinutes);
+    const totalRequested = winHabits.reduce(
+      (sum, h) => sum + Math.max(5, h.durationMinutes ?? h.timerMinutes ?? 15),
+      0,
+    );
+
+    // Check if habits in this window have explicit scheduled anchors inside the slot.
+    const hasExplicitAnchors = winHabits.some((h) => Boolean(h.scheduledTime));
+    const scale = totalRequested > slotSpan ? slotSpan / totalRequested : 1;
+
+    // Distribute free breathing gap cleanly across the window when no explicit anchors.
+    const gapTotal = Math.max(0, slotSpan - totalRequested);
+    const gapBetween =
+      winHabits.length > 1
+        ? Math.min(10, Math.floor(gapTotal / winHabits.length / 5) * 5)
+        : 0;
+
+    let cursor = slot.startMinutes;
+
+    winHabits.forEach((habit, idx) => {
+      const baseDur = Math.max(5, habit.durationMinutes ?? habit.timerMinutes ?? 15);
+      const dur = Math.max(5, roundTo5(baseDur * scale));
+
+      let start = cursor;
+      if (hasExplicitAnchors && habit.scheduledTime) {
+        let parsed = parseTimeToMinutes(habit.scheduledTime, start);
+        if (sleep > 1440 && parsed < wake) parsed += 1440;
+        if (parsed >= slot.startMinutes && parsed + 5 <= slot.endMinutes) {
+          start = Math.max(cursor, parsed);
+        }
+      }
+
+      if (start + dur > slot.endMinutes) {
+        start = Math.max(slot.startMinutes, slot.endMinutes - dur);
+      }
+
+      // Apply user's late-day shift gently only if habit sits after current clock or day starts later.
+      const appliedShift = shiftMinutes > 0 ? shiftMinutes : 0;
+      const finalStart =
+        appliedShift > 0
+          ? Math.min(sleep - dur, start + appliedShift)
+          : start;
+      const finalEnd = Math.min(sleep + 60, finalStart + dur);
+
+      rawItems.push({
+        kind: 'habit',
+        key: `habit:${habit.id}`,
+        windowId: slot.id,
+        startMinutes: finalStart,
+        endMinutes: finalEnd,
+        durationMinutes: Math.max(5, finalEnd - finalStart),
+        startLabel: formatClock12(finalStart),
+        endLabel: formatClock12(finalEnd),
+        rangeLabel: `${formatClock12(finalStart)} – ${formatClock12(finalEnd)}`,
+        state: 'upcoming',
+        habit,
+      });
+
+      cursor = start + dur + (idx < winHabits.length - 1 ? gapBetween : 0);
+    });
+  }
+
+  // Merge dated one-off Tasks directly into chronological schedule.
+  const dateTasks = tasks.filter((t) => t.dateKey === dateKey);
+  for (const task of dateTasks) {
+    const dur = Math.max(5, Math.min(240, task.durationMinutes || 20));
+    let start = wake + 30;
+    if (task.startTime) {
+      let parsed = parseTimeToMinutes(task.startTime, wake + 30);
+      if (sleep > 1440 && parsed < wake) parsed += 1440;
+      start = parsed;
+    } else {
+      // Place unscheduled tasks nicely at next clean evening/current slot.
+      start = isToday ? Math.max(wake, roundTo15(evalMin + 15)) : slots[3].startMinutes;
+    }
+    const end = start + dur;
+    rawItems.push({
+      kind: 'task',
+      key: `task:${task.id}`,
+      windowId: findWindowForMinutes(slots, start),
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes: dur,
+      startLabel: formatClock12(start),
+      endLabel: formatClock12(end),
+      rangeLabel: `${formatClock12(start)} – ${formatClock12(end)}`,
+      state: task.done ? 'done' : 'upcoming',
+      task,
+    });
+  }
+
+  rawItems.sort((a, b) => {
+    if (a.startMinutes !== b.startMinutes) return a.startMinutes - b.startMinutes;
+    if (a.kind !== b.kind) return a.kind === 'task' ? -1 : 1;
+    return a.key.localeCompare(b.key);
+  });
+
+  return {
+    slots,
+    items: rawItems,
+    nowItem: null,
+    nextItem: null,
+    overdueItems: [],
+    shiftMinutes,
+  };
+}
+
+/**
+ * Classifies each scheduled item against live clock & logs to populate
+ * `nowItem`, `nextItem`, and `overdueItems`.
+ */
+export function resolveScheduledTimeline(
+  habits: Habit[],
+  tasks: TaskItem[],
+  logs: LogsByDate,
+  schedule: ScheduleSettings,
+  dateKey: string,
+  now: Date,
+  shiftMinutes = 0,
+): ScheduledTimeline {
+  const base = computeScheduledTimeline(habits, tasks, schedule, dateKey, now, shiftMinutes);
+  const wake = base.slots[0].startMinutes;
+  const sleep = base.slots[base.slots.length - 1].endMinutes;
+  const isToday = dateKey === toLocalDateKey(now);
+  const rawMin = now.getHours() * 60 + now.getMinutes();
+  const evalMin = sleep > 1440 && rawMin < wake ? rawMin + 1440 : rawMin;
+
+  let nowItem: ScheduledItem | null = null;
+  let nextItem: ScheduledItem | null = null;
+  const overdueItems: ScheduledItem[] = [];
+
+  const resolved: ScheduledItem[] = base.items.map((item) => {
+    let status: ScheduledItemStatus = 'upcoming';
+
+    if (item.kind === 'habit' && item.habit) {
+      const logStatus = getEntry(logs, dateKey, item.habit.id).status;
+      if (logStatus === 'done') {
+        status = 'done';
+      } else if (logStatus === 'low') {
+        status = 'low';
+      } else if (isToday) {
+        if (evalMin >= item.startMinutes && evalMin < item.endMinutes) {
+          status = 'now';
+        } else if (evalMin >= item.endMinutes) {
+          status = 'overdue';
+        } else {
+          status = 'upcoming';
+        }
+      }
+    } else if (item.kind === 'task' && item.task) {
+      if (item.task.done) {
+        status = 'done';
+      } else if (isToday) {
+        if (evalMin >= item.startMinutes && evalMin < item.endMinutes) {
+          status = 'now';
+        } else if (evalMin >= item.endMinutes) {
+          status = 'overdue';
+        } else {
+          status = 'upcoming';
+        }
+      }
+    }
+
+    const updated: ScheduledItem = { ...item, state: status };
+    if (status === 'now' && !nowItem) {
+      nowItem = updated;
+    } else if (status === 'overdue') {
+      overdueItems.push(updated);
+    } else if (status === 'upcoming' && !nextItem) {
+      nextItem = updated;
+    }
+
+    return updated;
+  });
+
+  // If current minute sits in a small gap between slots, promote the immediate upcoming task to `nextItem`
+  if (!nowItem && nextItem) {
+    const idx = resolved.findIndex((r) => r.key === nextItem!.key);
+    if (idx >= 0) {
+      resolved[idx] = { ...resolved[idx], state: 'next' };
+      nextItem = resolved[idx];
+    }
+  } else if (nextItem) {
+    const idx = resolved.findIndex((r) => r.key === nextItem!.key);
+    if (idx >= 0) {
+      resolved[idx] = { ...resolved[idx], state: 'next' };
+      nextItem = resolved[idx];
+    }
+  }
+
+  return {
+    slots: base.slots,
+    items: resolved,
+    nowItem,
+    nextItem,
+    overdueItems,
+    shiftMinutes,
+  };
+}
+
 /**
  * Evaluates live schedule status, countdowns, day progress, and missed
  * earlier blocks for smart low-energy catch-up.
@@ -184,7 +428,6 @@ export function getActiveBlockStatus(
   const awakeSpan = Math.max(1, sleep - wake);
 
   const rawMin = now.getHours() * 60 + now.getMinutes();
-  // Shift early post-midnight hours forward when sleepTime crosses midnight.
   const evalMin = sleep > 1440 && rawMin < wake ? rawMin + 1440 : rawMin;
 
   const isPreWake = evalMin < wake;
