@@ -22,6 +22,34 @@ import {
   resolveScheduleMode,
 } from './schedule';
 
+export type AtmosphereId = 'dawn' | 'day' | 'dusk' | 'night';
+
+const GROUNDING_LINES = [
+  'Water first, sunlight second, breath third — phone comes last.',
+  'Consistency at 70% beats perfection for two days.',
+  'Do only what sits in front of you right now. Nothing else.',
+  'A calm morning protects the entire rest of the day.',
+  'Movement clears the fog faster than thinking ever will.',
+  'Keep meals screen-free; your mind needs quiet spaces.',
+  'Sleep is tomorrow’s sharpest focus — protect lights out.',
+];
+
+export function getAtmosphereForHour(hour: number): AtmosphereId {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  if (h >= 5 && h < 10) return 'dawn';
+  if (h >= 10 && h < 16) return 'day';
+  if (h >= 16 && h < 21) return 'dusk';
+  return 'night';
+}
+
+export function getDailyGroundingLine(dateKey: string): string {
+  let hash = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash = (hash * 31 + dateKey.charCodeAt(i)) % 10007;
+  }
+  return GROUNDING_LINES[Math.abs(hash) % GROUNDING_LINES.length];
+}
+
 function getGreetingForHour(hour: number): string {
   if (hour >= 5 && hour < 12) return 'Good Morning';
   if (hour >= 12 && hour < 17) return 'Good Afternoon';
@@ -29,9 +57,6 @@ function getGreetingForHour(hour: number): string {
   return 'Tonight';
 }
 
-/**
- * Builds the calm "Tomorrow at a Glance" summary that only surfaces at night.
- */
 export function buildTomorrowBrief(
   habits: Habit[],
   tasks: TaskItem[],
@@ -58,7 +83,7 @@ export function buildTomorrowBrief(
     dateKey: tomorrowKey,
     friendlyDate: formatFriendlyDate(tomorrowKey),
     mode,
-    wakeLabel: formatClock12(parseTimeToMinutes(schedule.wakeTime, 450)),
+    wakeLabel: formatClock12(parseTimeToMinutes(schedule.wakeTime, 420)),
     firstHabitTitle: tomorrowHabits[0]?.title ?? null,
     specialTags: [...tagSet],
     scheduledHabitsCount: tomorrowHabits.length,
@@ -66,16 +91,6 @@ export function buildTomorrowBrief(
   };
 }
 
-/**
- * Single-Focus Behavioral Engine:
- * - Processes the full distributed timetable silently in the background.
- * - Exposes ONLY ONE primary focus item + ONE quiet "Up Next" preview.
- * - Automatically rolls forward flexible high-value habits (e.g. Workout / Study)
- *   if missed earlier, while quietly tucking expired routine items away so the
- *   user NEVER sees a demoralizing wall of red overdue boxes.
- * - Surfaces the Night Summary & Tomorrow Brief automatically from 9:00 PM
- *   onwards (or once all daytime blocks are complete).
- */
 export function computeLiveFocusState(
   habits: Habit[],
   tasks: TaskItem[],
@@ -106,17 +121,18 @@ export function computeLiveFocusState(
     (i) => i.state === 'done' || i.state === 'low',
   );
 
-  // Separate earlier overdue items into:
-  // 1) Flexible high-value rollovers (e.g. Workout, Core Study, Pending Today Tasks)
-  // 2) Expired time-specific routine items (silently tucked away into quietEarlierItems)
   const rolloverCandidates: ScheduledItem[] = [];
   const quietEarlierItems: ScheduledItem[] = [];
 
   for (const item of timeline.overdueItems) {
     if (item.kind === 'task' && item.task && !item.task.done) {
       rolloverCandidates.push({ ...item, rolledOver: true });
-    } else if (item.kind === 'habit' && item.habit && item.habit.flexible && !item.habit.optional) {
-      // Only roll forward flexible items before night wind-down (before 9:30 PM)
+    } else if (
+      item.kind === 'habit' &&
+      item.habit &&
+      item.habit.flexible &&
+      !item.habit.optional
+    ) {
       if (evalMin < 21 * 60 + 30) {
         rolloverCandidates.push({ ...item, rolledOver: true });
       } else {
@@ -140,7 +156,6 @@ export function computeLiveFocusState(
     primaryItem = timeline.nowItem;
     nextItem = upcomingItems[0] ?? rolloverCandidates[0] ?? null;
   } else if (rolloverCandidates.length > 0 && evalMin < 21 * 60 + 30) {
-    // Smoothly surface the most important flexible rollover right now instead of nagging with a list
     stage = 'active';
     primaryItem = rolloverCandidates[0];
     nextItem = upcomingItems[0] ?? rolloverCandidates[1] ?? null;
@@ -154,7 +169,6 @@ export function computeLiveFocusState(
     nextItem = null;
   }
 
-  // Anything else overdue (not currently promoted as primary) stays calmly in quietEarlierItems
   for (const cand of rolloverCandidates) {
     if (cand.key !== primaryItem?.key) {
       quietEarlierItems.push(cand);

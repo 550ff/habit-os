@@ -1,4 +1,9 @@
-import { computeWindowSlots, formatMinutesToHHMM, parseTimeToMinutes } from '../logic/schedule';
+import { toLocalDateKey } from '../logic/habits';
+import {
+  computeScheduledTimeline,
+  formatMinutesToHHMM,
+  parseTimeToMinutes,
+} from '../logic/schedule';
 import type { Habit, HapticStyle, ScheduleSettings, TaskItem } from '../types';
 
 const CHANNEL_ID = 'habitos_reminders';
@@ -77,12 +82,11 @@ export function isNativeCapacitor(): boolean {
   return Boolean(cap?.isNativePlatform?.());
 }
 
-/** Ensures Android status bar stays pitch OLED black with light icons. */
 export function syncStatusBarDark(): void {
   const bar = getCapacitor()?.Plugins?.StatusBar;
   if (!bar) return;
   try {
-    void bar.setBackgroundColor?.({ color: '#000000' });
+    void bar.setBackgroundColor?.({ color: '#050507' });
     void bar.setStyle?.({ style: 'DARK' });
   } catch {
     // Safe no-op outside native StatusBar plugin.
@@ -120,49 +124,51 @@ export function triggerHaptic(style: HapticStyle): void {
   }
 }
 
-/** Builds deterministic daily reminder schedule for active blocks, habits & timed tasks. */
+/**
+ * Builds exact, calm Android local notification reminders for every active habit
+ * at its real scheduled clock time (or custom reminder override) + timed tasks.
+ */
 export function buildReminderPlan(
   habits: Habit[],
   schedule: ScheduleSettings,
   tasks: TaskItem[] = [],
+  referenceDate: Date = new Date(),
 ): PlannedReminder[] {
   if (!schedule.notificationsEnabled) return [];
 
+  const todayKey = toLocalDateKey(referenceDate);
+  const timeline = computeScheduledTimeline(
+    habits,
+    [],
+    schedule,
+    todayKey,
+    referenceDate,
+    0,
+  );
+
   const reminders: PlannedReminder[] = [];
-  const slots = computeWindowSlots(schedule);
+  const seenKeys = new Set<string>();
   let nextId = 1001;
 
-  for (const slot of slots) {
-    const windowHabits = habits.filter(
-      (h) => h.enabled !== false && h.window === slot.id,
-    );
-    if (windowHabits.length === 0) continue;
-    const norm = ((slot.startMinutes % 1440) + 1440) % 1440;
-    const hour = Math.floor(norm / 60);
-    const minute = norm % 60;
-    reminders.push({
-      id: nextId++,
-      title: `${slot.label} · Habit OS`,
-      body: `${windowHabits.length} habit${windowHabits.length > 1 ? 's' : ''} starting (${slot.startLabel}).`,
-      hour,
-      minute,
-      hhmm: formatMinutesToHHMM(norm),
-    });
-  }
+  for (const item of timeline.items) {
+    if (item.kind !== 'habit' || !item.habit) continue;
+    const habit = item.habit;
+    const targetMins = habit.reminderTime
+      ? parseTimeToMinutes(habit.reminderTime, item.startMinutes)
+      : item.startMinutes;
+    const norm = ((targetMins % 1440) + 1440) % 1440;
+    const hhmm = formatMinutesToHHMM(norm);
+    const dedupeKey = `h:${habit.id}:${hhmm}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
 
-  for (const habit of habits) {
-    if (habit.enabled === false || !habit.reminderTime) continue;
-    const mins = parseTimeToMinutes(habit.reminderTime, -1);
-    if (mins < 0) continue;
-    const hour = Math.floor(mins / 60);
-    const minute = mins % 60;
     reminders.push({
       id: nextId++,
       title: habit.title,
-      body: habit.normalTarget,
-      hour,
-      minute,
-      hhmm: formatMinutesToHHMM(mins),
+      body: habit.shortHint ?? habit.normalTarget,
+      hour: Math.floor(norm / 60),
+      minute: norm % 60,
+      hhmm,
     });
   }
 
@@ -170,13 +176,14 @@ export function buildReminderPlan(
     if (task.done || !task.startTime) continue;
     const mins = parseTimeToMinutes(task.startTime, -1);
     if (mins < 0) continue;
+    const hhmm = formatMinutesToHHMM(mins);
     reminders.push({
       id: nextId++,
       title: `Task · ${task.title}`,
-      body: `${task.durationMinutes}m scheduled at ${formatMinutesToHHMM(mins)}.`,
+      body: `${task.durationMinutes}m scheduled at ${hhmm}.`,
       hour: Math.floor(mins / 60),
       minute: mins % 60,
-      hhmm: formatMinutesToHHMM(mins),
+      hhmm,
     });
   }
 
@@ -189,7 +196,7 @@ async function ensureReminderChannel(plugin: CapacitorLocalNotificationsPlugin):
     await plugin.createChannel({
       id: CHANNEL_ID,
       name: 'Habit OS Reminders',
-      description: 'Daily schedule block, habit & task alerts',
+      description: 'Calm daily reminders for your lifestyle routine & tasks',
       importance: 4,
       vibration: true,
     });
@@ -285,7 +292,7 @@ export async function sendTestNotification(): Promise<{
           {
             id: 9999,
             title: 'Habit OS Ready',
-            body: 'Daily reminders are active on this device.',
+            body: 'Your daily lifestyle reminders are active.',
             channelId: CHANNEL_ID,
             schedule: {
               at: new Date(Date.now() + 2000),

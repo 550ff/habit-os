@@ -29,9 +29,12 @@ import {
 } from '../save/storage';
 import type { LogsByDate } from '../types';
 
-describe('Habit OS v5 — core logic, holiday/college modes & persistence', () => {
-  it('pre-seeds lean, mode-aware habits with micro-steps across all 5 windows', () => {
-    expect(DEFAULT_HABITS).toHaveLength(17);
+describe('Habit OS v6 — lifestyle routine, Dinacharya morning & persistence', () => {
+  it('pre-seeds grounded Indian lifestyle & 19yo habits across all 5 windows', () => {
+    expect(DEFAULT_HABITS).toHaveLength(19);
+    const ids = DEFAULT_HABITS.map((h) => h.id);
+    expect(ids).toContain('am_sunlight_walk');
+    expect(ids).toContain('family_dinner');
     const windows = new Set(DEFAULT_HABITS.map((h) => h.window));
     expect([...windows].sort()).toEqual([
       'afternoon',
@@ -61,12 +64,13 @@ describe('Habit OS v5 — core logic, holiday/college modes & persistence', () =
   });
 
   it('filters habits cleanly by Holiday Mode vs College Mode and weekday cadence', () => {
-    // 2027-01-04 Mon (holiday) vs 2027-02-08 Mon (college)
     const holidayMon = getHabitsForDate(DEFAULT_HABITS, '2027-01-04', 'holiday').map((h) => h.id);
     const collegeMon = getHabitsForDate(DEFAULT_HABITS, '2027-02-08', 'college').map((h) => h.id);
 
+    expect(holidayMon).toContain('am_sunlight_walk');
     expect(holidayMon).toContain('holiday_deep_study');
     expect(holidayMon).toContain('holiday_build');
+    expect(holidayMon).toContain('family_dinner');
     expect(holidayMon).not.toContain('college_notes');
     expect(holidayMon).not.toContain('college_reset');
     expect(holidayMon).toContain('home_workout');
@@ -82,13 +86,11 @@ describe('Habit OS v5 — core logic, holiday/college modes & persistence', () =
     const groom = DEFAULT_HABITS.find((h) => h.id === 'am_groom')!;
     const skincare = DEFAULT_HABITS.find((h) => h.id === 'pm_skincare')!;
 
-    // Fri 2027-01-01 -> HAIR WASH + SERUM active
     expect(getContextualBadges(groom, '2027-01-01')).toEqual(['HAIR WASH']);
     expect(getContextualBadges(skincare, '2027-01-01')).toEqual(['SERUM']);
     expect(getStepsForDate(groom, '2027-01-01').some((s) => s.id === 'ag_3')).toBe(true);
     expect(getStepsForDate(skincare, '2027-01-01').some((s) => s.id === 'ps_2')).toBe(true);
 
-    // Thu 2027-01-07 -> neither rotation step active
     expect(getStepsForDate(groom, '2027-01-07').some((s) => s.id === 'ag_3')).toBe(false);
     expect(getStepsForDate(skincare, '2027-01-07').some((s) => s.id === 'ps_2')).toBe(false);
   });
@@ -180,7 +182,7 @@ describe('Habit OS v5 — core logic, holiday/college modes & persistence', () =
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.schemaVersion).toBe(SCHEMA_VERSION);
-      expect(parsed.state.habits).toHaveLength(17);
+      expect(parsed.state.habits).toHaveLength(19);
       expect(parsed.state.schedule.holidayStart).toBe('2027-01-01');
       expect(parsed.state.schedule.holidayEnd).toBe('2027-02-04');
       expect(parsed.state.tasks).toHaveLength(1);

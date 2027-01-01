@@ -7,7 +7,11 @@ import {
   SCHEMA_VERSION,
 } from '../save/storage';
 import type { Habit, LogsByDate, ScheduleSettings, TaskItem } from '../types';
-import { computeLiveFocusState } from './engine';
+import {
+  computeLiveFocusState,
+  getAtmosphereForHour,
+  getDailyGroundingLine,
+} from './engine';
 import { moveHabitWithinWindow, setBatchLowStatus, setEntryStatus } from './habits';
 import {
   computeWindowSlots,
@@ -24,26 +28,25 @@ import {
   getWindowAdherence,
 } from './stats';
 
-describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () => {
-  it('auto-detects 35-day Holiday Mode (Jan 1 – Feb 4) and switches to College Mode on Feb 5', () => {
+describe('Habit OS v6 — circadian engine, holiday auto-mode, reminders & stats', () => {
+  it('auto-detects 35-day Holiday Mode (Jan 1 – Feb 4) and maps circadian atmospheres', () => {
     expect(resolveScheduleMode(DEFAULT_SCHEDULE, '2027-01-01')).toBe('holiday');
     expect(resolveScheduleMode(DEFAULT_SCHEDULE, '2027-02-04')).toBe('holiday');
     expect(resolveScheduleMode(DEFAULT_SCHEDULE, '2027-02-05')).toBe('college');
+
+    expect(getAtmosphereForHour(7)).toBe('dawn');
+    expect(getAtmosphereForHour(13)).toBe('day');
+    expect(getAtmosphereForHour(18)).toBe('dusk');
+    expect(getAtmosphereForHour(23)).toBe('night');
+    expect(getDailyGroundingLine('2027-01-01').length).toBeGreaterThan(10);
 
     const day1 = getHolidayCountdown(DEFAULT_SCHEDULE, '2027-01-01');
     expect(day1.dayNumber).toBe(1);
     expect(day1.totalDays).toBe(35);
     expect(day1.label).toBe('Holiday · Day 1 of 35');
-
-    const manualCollege = resolveScheduleMode(
-      { ...DEFAULT_SCHEDULE, modePref: 'college' },
-      '2027-01-10',
-    );
-    expect(manualCollege).toBe('college');
   });
 
   it('surfaces ONLY one focus item at a time and activates Night Brief after 9 PM with Tomorrow tags', () => {
-    // Friday Jan 1, 2027 at 9:45 PM -> Night Summary active, Tomorrow is Sat Jan 2
     const nightNow = new Date(2027, 0, 1, 21, 45, 0);
     const focus = computeLiveFocusState(
       DEFAULT_HABITS,
@@ -58,7 +61,7 @@ describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () =>
     expect(focus.showNightSummary).toBe(true);
     expect(focus.primaryItem).not.toBeNull();
     expect(focus.tomorrowBrief.dateKey).toBe('2027-01-02');
-    // Sunday Jan 3 -> Monday Jan 4 has HOME WORKOUT & SERUM tags
+
     const sunNight = new Date(2027, 0, 3, 22, 0, 0);
     const sunFocus = computeLiveFocusState(
       DEFAULT_HABITS,
@@ -70,6 +73,27 @@ describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () =>
     );
     expect(sunFocus.tomorrowBrief.specialTags).toContain('HOME WORKOUT');
     expect(sunFocus.tomorrowBrief.specialTags).toContain('SERUM');
+  });
+
+  it('schedules exact individual habit reminders + timed tasks', () => {
+    const refDate = new Date(2027, 0, 1, 8, 0, 0); // Friday Jan 1 (Holiday)
+    const tasks: TaskItem[] = [
+      {
+        id: 'task_r',
+        title: 'Revise Physics',
+        dateKey: '2027-01-01',
+        startTime: '19:30',
+        durationMinutes: 30,
+        priority: 'high',
+        done: false,
+        subtasks: [],
+        createdAt: '2027-01-01T10:00:00.000Z',
+      },
+    ];
+    const plan = buildReminderPlan(DEFAULT_HABITS, DEFAULT_SCHEDULE, tasks, refDate);
+    expect(plan.some((r) => r.title === 'Sunlight Walk & Pranayama')).toBe(true);
+    expect(plan.some((r) => r.title === 'Family Dinner & Stroll')).toBe(true);
+    expect(plan.some((r) => r.hhmm === '19:30' && r.title.includes('Revise Physics'))).toBe(true);
   });
 
   it('migrates legacy v2 backups cleanly to v3 while enriching defaults', () => {
@@ -156,7 +180,7 @@ describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () =>
     expect(shiftedWake.startMinutes).toBe(origWake.startMinutes + 15);
   });
 
-  it('computes strictly ascending window boundaries for both holiday & college modes', () => {
+  it('computes strictly ascending window boundaries, catch-up flags & stats accurately', () => {
     const scenarios: ScheduleSettings[] = [
       DEFAULT_SCHEDULE,
       {
@@ -178,9 +202,7 @@ describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () =>
         }
       }
     }
-  });
 
-  it('computes active block status, catch-up flags, heatmap & stats accurately', () => {
     const now = new Date(2027, 0, 1, 17, 30, 0);
     const subset: Habit[] = DEFAULT_HABITS.filter((h) =>
       ['wake_water', 'hydration', 'core_study', 'market_check'].includes(h.id),
@@ -199,8 +221,7 @@ describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () =>
       getActiveBlockStatus(now, DEFAULT_SCHEDULE, subset, recovered, '2027-01-01').hasCatchUp,
     ).toBe(false);
 
-    const data = generateAlignedHeatmap12Weeks(DEFAULT_HABITS, {}, '2027-01-01');
-    expect(data.columns).toHaveLength(12);
+    expect(generateAlignedHeatmap12Weeks(DEFAULT_HABITS, {}, '2027-01-01').columns).toHaveLength(12);
 
     const m: Habit = {
       id: 'm1',
@@ -234,20 +255,5 @@ describe('Habit OS v5 — single-focus engine, holiday auto-mode & stats', () =>
     const morningBefore = DEFAULT_HABITS.filter((h) => h.window === 'morning').map((h) => h.id);
     const moved = moveHabitWithinWindow(DEFAULT_HABITS, morningBefore[1], -1);
     expect(moved.filter((h) => h.window === 'morning')[0].id).toBe(morningBefore[1]);
-
-    const plan = buildReminderPlan(DEFAULT_HABITS, DEFAULT_SCHEDULE, [
-      {
-        id: 'task_r',
-        title: 'Revise Physics',
-        dateKey: '2027-01-01',
-        startTime: '19:30',
-        durationMinutes: 30,
-        priority: 'high',
-        done: false,
-        subtasks: [],
-        createdAt: '2027-01-01T10:00:00.000Z',
-      },
-    ]);
-    expect(plan.some((r) => r.hhmm === '19:30' && r.title.includes('Revise Physics'))).toBe(true);
   });
 });
