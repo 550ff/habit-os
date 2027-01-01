@@ -6,9 +6,22 @@ import {
   toLocalDateKey,
   WINDOWS,
 } from '../logic/habits';
-import { computeScheduledTimeline, computeWindowSlots } from '../logic/schedule';
+import {
+  computeScheduledTimeline,
+  computeWindowSlots,
+  DEFAULT_HOLIDAY_END,
+  DEFAULT_HOLIDAY_START,
+  getHolidayCountdown,
+  resolveScheduleMode,
+} from '../logic/schedule';
 import { sendTestNotification, triggerHaptic } from '../native/bridge';
-import type { Habit, HabitStoreState, ScheduleSettings, WindowId } from '../types';
+import type {
+  Habit,
+  HabitStoreState,
+  ScheduleModePref,
+  ScheduleSettings,
+  WindowId,
+} from '../types';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -19,7 +32,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from './icons';
-import { IosSwitch } from './IosControls';
+import { IosSwitch, SegmentedControl } from './IosControls';
 
 interface RoutineTabProps {
   state: HabitStoreState;
@@ -41,14 +54,6 @@ const RIBBON_SHADES: Record<WindowId, string> = {
   night: 'rgba(255,255,255,0.34)',
 };
 
-function getRotationTags(habit: Habit): string[] {
-  const tags: string[] = [];
-  if (habit.badges) {
-    for (const rule of habit.badges) tags.push(rule.label);
-  }
-  return tags;
-}
-
 export const RoutineTab: React.FC<RoutineTabProps> = ({
   state,
   onCreateHabit,
@@ -62,10 +67,12 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
 }) => {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const todayKey = toLocalDateKey(new Date());
+  const activeMode = resolveScheduleMode(state.schedule, todayKey);
+  const holidayInfo = getHolidayCountdown(state.schedule, todayKey);
 
   const slots = useMemo(
-    () => computeWindowSlots(state.schedule),
-    [state.schedule],
+    () => computeWindowSlots(state.schedule, activeMode),
+    [state.schedule, activeMode],
   );
   const planned = useMemo(
     () =>
@@ -94,9 +101,9 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
     slots[slots.length - 1].endMinutes - slots[0].startMinutes,
   );
 
-  const handleScheduleChange = (
-    key: keyof ScheduleSettings,
-    value: string | boolean,
+  const handleScheduleChange = <K extends keyof ScheduleSettings>(
+    key: K,
+    value: ScheduleSettings[K],
   ) => {
     triggerHaptic('light');
     onUpdateSchedule({ ...state.schedule, [key]: value });
@@ -110,16 +117,12 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
     else onToast('Alerts unavailable in browser preview');
   };
 
-  const coveredBlocks = WINDOWS.filter((w) =>
-    state.habits.some((h) => h.enabled !== false && h.window === w.id),
-  ).length;
-
   return (
     <div className="tab-panel">
-      {/* Auto Schedule Anchor & Distribution Card */}
+      {/* Mode & Schedule Engine Card */}
       <section className="card-panel" id="auto-schedule-card">
         <div className="panel-head">
-          <span className="panel-title">Auto Schedule</span>
+          <span className="panel-title">Schedule Mode</span>
           <button
             type="button"
             className="jump-day-btn"
@@ -130,8 +133,28 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
           </button>
         </div>
 
+        <SegmentedControl<ScheduleModePref>
+          ariaLabel="Schedule mode"
+          value={state.schedule.modePref ?? 'auto'}
+          onChange={(next) => {
+            handleScheduleChange('modePref', next);
+            onToast(
+              next === 'auto'
+                ? 'Auto mode (Holiday till Feb 4)'
+                : next === 'holiday'
+                  ? 'Holiday Mode active'
+                  : 'College Mode active',
+            );
+          }}
+          options={[
+            { value: 'auto', label: 'Auto' },
+            { value: 'holiday', label: 'Holiday' },
+            { value: 'college', label: 'College' },
+          ]}
+        />
+
         <div className="distribution-summary mono">
-          {coveredBlocks}/5 blocks balanced · {planned.items.length} habits scheduled today
+          {holidayInfo.label} · {planned.items.length} anchors active today
         </div>
 
         <div className="day-ribbon-bar is-tall" aria-hidden="true">
@@ -166,40 +189,58 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
               onChange={(e) => handleScheduleChange('sleepTime', e.target.value)}
             />
           </label>
-          <label className="time-field">
-            <span className="field-label">College Start</span>
-            <input
-              type="time"
-              className="time-field-input"
-              value={state.schedule.collegeStart}
-              onChange={(e) => handleScheduleChange('collegeStart', e.target.value)}
-            />
-          </label>
-          <label className="time-field">
-            <span className="field-label">College End</span>
-            <input
-              type="time"
-              className="time-field-input"
-              value={state.schedule.collegeEnd}
-              onChange={(e) => handleScheduleChange('collegeEnd', e.target.value)}
-            />
-          </label>
+          {activeMode === 'holiday' ? (
+            <>
+              <label className="time-field">
+                <span className="field-label">Holiday Start</span>
+                <input
+                  type="date"
+                  className="time-field-input"
+                  value={state.schedule.holidayStart ?? DEFAULT_HOLIDAY_START}
+                  onChange={(e) => handleScheduleChange('holidayStart', e.target.value)}
+                />
+              </label>
+              <label className="time-field">
+                <span className="field-label">Holiday End</span>
+                <input
+                  type="date"
+                  className="time-field-input"
+                  value={state.schedule.holidayEnd ?? DEFAULT_HOLIDAY_END}
+                  onChange={(e) => handleScheduleChange('holidayEnd', e.target.value)}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="time-field">
+                <span className="field-label">College Start</span>
+                <input
+                  type="time"
+                  className="time-field-input"
+                  value={state.schedule.collegeStart}
+                  onChange={(e) => handleScheduleChange('collegeStart', e.target.value)}
+                />
+              </label>
+              <label className="time-field">
+                <span className="field-label">College End</span>
+                <input
+                  type="time"
+                  className="time-field-input"
+                  value={state.schedule.collegeEnd}
+                  onChange={(e) => handleScheduleChange('collegeEnd', e.target.value)}
+                />
+              </label>
+            </>
+          )}
         </div>
 
         <div className="slot-preview-list">
-          {slots.map((slot) => {
-            const count = state.habits.filter(
-              (h) => h.enabled !== false && h.window === slot.id,
-            ).length;
-            return (
-              <div className="slot-preview-row" key={slot.id}>
-                <span className="slot-preview-name">
-                  {slot.label} ({count})
-                </span>
-                <span className="slot-preview-time mono">{slot.rangeLabel}</span>
-              </div>
-            );
-          })}
+          {slots.map((slot) => (
+            <div className="slot-preview-row" key={slot.id}>
+              <span className="slot-preview-name">{slot.label}</span>
+              <span className="slot-preview-time mono">{slot.rangeLabel}</span>
+            </div>
+          ))}
         </div>
 
         <div className="switch-row is-compact">
@@ -217,7 +258,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
         </div>
       </section>
 
-      {/* Window Habit Lists with exact computed time & step count */}
+      {/* Window Habit Lists */}
       {WINDOWS.map((win) => {
         const items = state.habits.filter((h) => h.window === win.id);
         const slot = slots.find((s) => s.id === win.id);
@@ -226,7 +267,9 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
           <section key={win.id} className="routine-window-block">
             <div className="routine-section-bar">
               <div className="routine-section-left">
-                <span className="routine-section-title">{win.label}</span>
+                <span className="routine-section-title">
+                  {slot?.label ?? win.label}
+                </span>
                 {slot && (
                   <span className="routine-section-range mono">{slot.rangeLabel}</span>
                 )}
@@ -238,7 +281,7 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                   triggerHaptic('light');
                   onCreateHabit(win.id);
                 }}
-                aria-label={`Add habit to ${win.label}`}
+                aria-label={`Add habit to ${slot?.label ?? win.label}`}
               >
                 <PlusIcon size={17} />
               </button>
@@ -248,9 +291,12 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
               <div className="inset-group">
                 {items.map((habit, idx) => {
                   const isEnabled = habit.enabled !== false;
-                  const tags = getRotationTags(habit);
                   const stepCount = getStepsForDate(habit, todayKey).length;
                   const slotTime = plannedByHabitId.get(habit.id);
+                  const modeTag =
+                    habit.modes && habit.modes.length === 1
+                      ? habit.modes[0].toUpperCase()
+                      : null;
 
                   return (
                     <div
@@ -268,11 +314,14 @@ export const RoutineTab: React.FC<RoutineTabProps> = ({
                             {slotTime ? ` · ${slotTime}` : ''}
                             {stepCount > 0 ? ` · ${stepCount} steps` : ''}
                           </div>
-                          {(tags.length > 0 || habit.optional) && (
+                          {(modeTag || habit.optional || (habit.badges?.length ?? 0) > 0) && (
                             <div className="routine-badges-row">
-                              {tags.map((tag) => (
-                                <span key={tag} className="micro-badge is-solid">
-                                  {tag}
+                              {modeTag && (
+                                <span className="micro-badge">{modeTag}</span>
+                              )}
+                              {habit.badges?.map((b) => (
+                                <span key={b.label} className="micro-badge is-solid">
+                                  {b.label}
                                 </span>
                               ))}
                               {habit.optional && (

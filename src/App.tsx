@@ -9,11 +9,17 @@ import {
   getStepsForDate,
   moveHabitWithinWindow,
   setBatchLowStatus,
+  setEntrySkipped,
+  setEntrySnoozed,
   setEntryStatus,
   toggleHabitStep,
   toLocalDateKey,
 } from './logic/habits';
-import { formatClock12, getActiveBlockStatus } from './logic/schedule';
+import {
+  formatClock12,
+  getActiveBlockStatus,
+  resolveScheduleMode,
+} from './logic/schedule';
 import {
   syncDailyReminders,
   syncStatusBarDark,
@@ -50,19 +56,18 @@ import { TaskEditorSheet } from './ui/TaskEditorSheet';
 import { TasksTab } from './ui/TasksTab';
 import { TodayTab } from './ui/TodayTab';
 
-const TAB_TITLES: Record<TabId, string> = {
-  today: 'Today',
-  tasks: 'Tasks',
-  stats: 'Stats',
-  routine: 'Routine',
-};
+function greetingTitle(hour: number): string {
+  if (hour >= 5 && hour < 12) return 'Morning';
+  if (hour >= 12 && hour < 17) return 'Afternoon';
+  if (hour >= 17 && hour < 21) return 'Evening';
+  return 'Tonight';
+}
 
 export const App: React.FC = () => {
   const [store, setStore] = useState<HabitStoreState>(() => loadState());
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [now, setNow] = useState<Date>(() => new Date());
   const todayKey = toLocalDateKey(now);
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
 
   const [focusSession, setFocusSession] = useState<FocusSession | null>(null);
   const [habitEditor, setHabitEditor] = useState<{
@@ -133,15 +138,14 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [focusSession?.isRunning, focusSession?.endAtMs]);
 
+  const activeMode = resolveScheduleMode(store.schedule, todayKey);
   const blockStatus = useMemo(
-    () =>
-      getActiveBlockStatus(now, store.schedule, store.habits, store.logs, todayKey),
+    () => getActiveBlockStatus(now, store.schedule, store.habits, store.logs, todayKey),
     [now, store.schedule, store.habits, store.logs, todayKey],
   );
-
   const dayStats = useMemo(
-    () => getDayCompletionStats(store.habits, store.logs, selectedDateKey),
-    [store.habits, store.logs, selectedDateKey],
+    () => getDayCompletionStats(store.habits, store.logs, todayKey, activeMode),
+    [store.habits, store.logs, todayKey, activeMode],
   );
 
   const todayShiftMinutes = store.scheduleShiftsByDate[todayKey] ?? 0;
@@ -154,7 +158,7 @@ export const App: React.FC = () => {
       ...prev,
       logs: setEntryStatus(
         prev.logs,
-        selectedDateKey,
+        todayKey,
         habit,
         status,
         new Date().toISOString(),
@@ -167,12 +171,42 @@ export const App: React.FC = () => {
       ...prev,
       logs: toggleHabitStep(
         prev.logs,
-        selectedDateKey,
+        todayKey,
         habit,
         stepId,
         new Date().toISOString(),
       ),
     }));
+  };
+
+  const handleSnoozeHabit = (habit: Habit, minutesFromNow: number) => {
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const until = nowMin + minutesFromNow;
+    setStore((prev) => ({
+      ...prev,
+      logs: setEntrySnoozed(
+        prev.logs,
+        todayKey,
+        habit.id,
+        until,
+        new Date().toISOString(),
+      ),
+    }));
+    showToast(`Moved "${habit.title}" +${minutesFromNow}m`);
+  };
+
+  const handleSkipHabit = (habit: Habit) => {
+    setStore((prev) => ({
+      ...prev,
+      logs: setEntrySkipped(
+        prev.logs,
+        todayKey,
+        habit.id,
+        true,
+        new Date().toISOString(),
+      ),
+    }));
+    showToast(`Skipped "${habit.title}" today`);
   };
 
   const handleBatchLow = (habitIds: string[]) => {
@@ -194,7 +228,7 @@ export const App: React.FC = () => {
       ...prev,
       logs: cycleHabitCount(
         prev.logs,
-        selectedDateKey,
+        todayKey,
         habit,
         new Date().toISOString(),
       ),
@@ -234,6 +268,7 @@ export const App: React.FC = () => {
         id: createHabitId(`${habit.title} Copy`, existingIds),
         title: `${habit.title} (Copy)`,
         cadence: [...habit.cadence],
+        ...(habit.modes ? { modes: [...habit.modes] } : {}),
         badges: habit.badges?.map((b) => ({ ...b, weekdays: [...b.weekdays] })),
         steps: habit.steps?.map((s) => ({
           ...s,
@@ -266,20 +301,11 @@ export const App: React.FC = () => {
     setStore((prev) => {
       const current = prev.scheduleShiftsByDate[todayKey] ?? 0;
       const next = Math.min(120, current + 15);
-      showToast(`Schedule shifted +${next}m`);
+      showToast(`Today shifted +${next}m`);
       return {
         ...prev,
         scheduleShiftsByDate: { ...prev.scheduleShiftsByDate, [todayKey]: next },
       };
-    });
-  };
-
-  const handleResetShift = () => {
-    setStore((prev) => {
-      const nextMap = { ...prev.scheduleShiftsByDate };
-      delete nextMap[todayKey];
-      showToast('Back to original timetable');
-      return { ...prev, scheduleShiftsByDate: nextMap };
     });
   };
 
@@ -288,7 +314,7 @@ export const App: React.FC = () => {
     const task: TaskItem = {
       id: `task_${Date.now()}`,
       title,
-      dateKey: selectedDateKey,
+      dateKey: todayKey,
       durationMinutes: 25,
       priority,
       done: false,
@@ -344,11 +370,9 @@ export const App: React.FC = () => {
   const startHabitTimer = (habit: Habit) => {
     const mins = Math.max(1, habit.timerMinutes ?? habit.durationMinutes ?? 25);
     const totalSeconds = mins * 60;
-    const entry = getEntry(store.logs, selectedDateKey, habit.id);
+    const entry = getEntry(store.logs, todayKey, habit.id);
     const doneSet = new Set(entry.completedStepIds ?? []);
-    const nextStep = getStepsForDate(habit, selectedDateKey).find(
-      (s) => !doneSet.has(s.id),
-    );
+    const nextStep = getStepsForDate(habit, todayKey).find((s) => !doneSet.has(s.id));
     setFocusSession({
       habitId: habit.id,
       taskId: null,
@@ -437,7 +461,7 @@ export const App: React.FC = () => {
           ...prev,
           logs: addFocusMinutes(
             prev.logs,
-            selectedDateKey,
+            todayKey,
             targetHabit,
             loggedMins,
             status,
@@ -457,7 +481,7 @@ export const App: React.FC = () => {
           t.id === focusSession.taskId ? { ...t, done: true } : t,
         ),
       }));
-      showToast(`Finished task · ${focusSession.title}`);
+      showToast(`Finished · ${focusSession.title}`);
     } else {
       showToast(loggedMins > 0 ? `Focused ${loggedMins}m` : 'Session finished');
     }
@@ -481,14 +505,25 @@ export const App: React.FC = () => {
   };
 
   const liveClockLabel = formatClock12(now.getHours() * 60 + now.getMinutes());
+  const headerTitle =
+    activeTab === 'today'
+      ? greetingTitle(now.getHours())
+      : activeTab === 'tasks'
+        ? 'Tasks'
+        : activeTab === 'stats'
+          ? 'Stats'
+          : 'Plan';
+
   const headerKicker =
     activeTab === 'today'
-      ? `${formatFriendlyDate(selectedDateKey)} · ${liveClockLabel}`
+      ? `${formatFriendlyDate(todayKey)} · ${liveClockLabel}`
       : activeTab === 'tasks'
-        ? `${openTasksCount} pending · Integrated with Today`
+        ? `${openTasksCount} pending · Auto-timed into Now`
         : activeTab === 'stats'
-          ? 'Consistency, Focus & Tasks'
-          : `${store.habits.filter((h) => h.enabled !== false).length} balanced habits`;
+          ? 'Consistency & Focus'
+          : activeMode === 'holiday'
+            ? 'Holiday Mode (Jan 1 – Feb 4)'
+            : 'College Mode';
 
   return (
     <div className="app-viewport">
@@ -508,15 +543,15 @@ export const App: React.FC = () => {
         <header className="ios-header">
           <div className="ios-header-left">
             <span className="ios-header-kicker">{headerKicker}</span>
-            <h1 className="ios-header-title">{TAB_TITLES[activeTab]}</h1>
+            <h1 className="ios-header-title">{headerTitle}</h1>
           </div>
 
           <div className="ios-header-right">
             {activeTab === 'today' && (
               <ProgressRing
                 percent={dayStats.percent}
-                size={52}
-                stroke={4}
+                size={50}
+                stroke={3.8}
                 label={`${dayStats.percent}%`}
               />
             )}
@@ -541,27 +576,18 @@ export const App: React.FC = () => {
               tasks={store.tasks}
               logs={store.logs}
               schedule={store.schedule}
-              blockStatus={blockStatus}
               now={now}
-              selectedDateKey={selectedDateKey}
               todayKey={todayKey}
               shiftMinutes={todayShiftMinutes}
-              activeFocusHabitId={focusSession?.habitId ?? null}
-              onSelectDate={setSelectedDateKey}
               onSetStatus={handleSetStatus}
               onToggleStep={handleToggleHabitStep}
-              onBatchLow={handleBatchLow}
+              onSnoozeHabit={handleSnoozeHabit}
+              onSkipHabit={handleSkipHabit}
               onCycleCount={handleCycleCount}
               onOpenTimer={startHabitTimer}
-              onEditHabit={(habit) =>
-                setHabitEditor({ habit, defaultWindow: habit.window })
-              }
               onToggleTask={handleToggleTask}
               onToggleTaskSubtask={handleToggleTaskSubtask}
-              onEditTask={(task) => setTaskEditor({ task })}
               onStartTaskTimer={startTaskTimer}
-              onShiftDay={handleShiftToday}
-              onResetShift={handleResetShift}
               onOpenSchedule={handleOpenSchedule}
             />
           )}
@@ -570,7 +596,7 @@ export const App: React.FC = () => {
             <TasksTab
               tasks={store.tasks}
               todayKey={todayKey}
-              selectedDateKey={selectedDateKey}
+              selectedDateKey={todayKey}
               onQuickAddTask={handleQuickAddTask}
               onToggleTask={handleToggleTask}
               onToggleSubtask={handleToggleTaskSubtask}
@@ -586,12 +612,9 @@ export const App: React.FC = () => {
               habits={store.habits}
               tasks={store.tasks}
               logs={store.logs}
-              asOfDateKey={selectedDateKey}
+              asOfDateKey={todayKey}
               todayKey={todayKey}
-              onJumpToDate={(dateKey) => {
-                setSelectedDateKey(dateKey);
-                setActiveTab('today');
-              }}
+              onJumpToDate={() => setActiveTab('today')}
               onEditHabit={(habit) =>
                 setHabitEditor({ habit, defaultWindow: habit.window })
               }
@@ -626,7 +649,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* 4-Tab Floating Pill Dock + Circular + Quick-Add FAB */}
+        {/* Calm 4-Tab Dock (Now · Tasks · Stats · Plan) + Quick Add */}
         <div className="dock-wrap">
           <div className="dock-cluster">
             <nav className="bottom-dock" aria-label="Main navigation">
@@ -637,7 +660,7 @@ export const App: React.FC = () => {
                 aria-current={activeTab === 'today' ? 'page' : undefined}
               >
                 <TodayIcon size={21} />
-                <span>Today</span>
+                <span>Now</span>
               </button>
               <button
                 type="button"
@@ -664,7 +687,7 @@ export const App: React.FC = () => {
                 aria-current={activeTab === 'routine' ? 'page' : undefined}
               >
                 <RoutineIcon size={21} />
-                <span>Routine</span>
+                <span>Plan</span>
               </button>
             </nav>
 
@@ -779,7 +802,7 @@ export const App: React.FC = () => {
         {taskEditor && (
           <TaskEditorSheet
             existingTask={taskEditor.task}
-            defaultDateKey={selectedDateKey}
+            defaultDateKey={todayKey}
             onSave={handleSaveTask}
             onDelete={handleDeleteTask}
             onClose={() => setTaskEditor(null)}
@@ -791,10 +814,7 @@ export const App: React.FC = () => {
             state={store}
             onUpdateSchedule={handleUpdateSchedule}
             onReplaceState={setStore}
-            onResetDefaults={() => {
-              setStore(createDefaultState());
-              setSelectedDateKey(toLocalDateKey(new Date()));
-            }}
+            onResetDefaults={() => setStore(createDefaultState())}
             onToast={showToast}
             onClose={() => setSettingsOpen(false)}
           />

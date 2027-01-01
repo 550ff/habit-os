@@ -1,628 +1,535 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   getContextualBadges,
   getDayCompletionStats,
   getEntry,
-  getHabitStreak,
-  getWeekStripDays,
+  getStepsForDate,
   resolveHabitIcon,
-  shiftDateKey,
 } from '../logic/habits';
-import { resolveScheduledTimeline } from '../logic/schedule';
+import { computeLiveFocusState } from '../logic/engine';
+import { formatDurationShort } from '../logic/schedule';
 import { triggerHaptic } from '../native/bridge';
 import type {
-  ActiveBlockStatus,
   CompletionStatus,
   Habit,
   LogsByDate,
+  ScheduledItem,
   ScheduleSettings,
   TaskItem,
-  WindowId,
 } from '../types';
 import {
   CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   CloseIcon,
   FastForwardIcon,
   HabitGlyph,
   LowBoltIcon,
+  MoonIcon,
   PlayIcon,
   TasksIcon,
 } from './icons';
-import { SegmentedControl, WeekStrip } from './IosControls';
-import { RightNowCard } from './RightNowCard';
-import { SwipeHabitRow } from './SwipeHabitRow';
 
 interface TodayTabProps {
   habits: Habit[];
   tasks: TaskItem[];
   logs: LogsByDate;
   schedule: ScheduleSettings;
-  blockStatus: ActiveBlockStatus;
   now: Date;
-  selectedDateKey: string;
   todayKey: string;
   shiftMinutes: number;
-  activeFocusHabitId: string | null;
-  onSelectDate: (dateKey: string) => void;
   onSetStatus: (habit: Habit, status: CompletionStatus) => void;
   onToggleStep: (habit: Habit, stepId: string) => void;
-  onBatchLow: (habitIds: string[]) => void;
+  onSnoozeHabit: (habit: Habit, minutesFromNow: number) => void;
+  onSkipHabit: (habit: Habit) => void;
   onCycleCount: (habit: Habit) => void;
   onOpenTimer: (habit: Habit) => void;
-  onEditHabit: (habit: Habit) => void;
   onToggleTask: (task: TaskItem) => void;
   onToggleTaskSubtask: (taskId: string, subtaskId: string) => void;
-  onEditTask: (task: TaskItem) => void;
   onStartTaskTimer: (task: TaskItem) => void;
-  onShiftDay: () => void;
-  onResetShift: () => void;
   onOpenSchedule: () => void;
 }
-
-type TodayViewMode = 'timeline' | 'pending';
-
-const RIBBON_SHADES: Record<WindowId, string> = {
-  morning: 'rgba(255,255,255,0.28)',
-  midday: 'rgba(255,255,255,0.16)',
-  afternoon: 'rgba(255,255,255,0.34)',
-  evening: 'rgba(255,255,255,0.44)',
-  night: 'rgba(255,255,255,0.22)',
-};
 
 export const TodayTab: React.FC<TodayTabProps> = ({
   habits,
   tasks,
   logs,
   schedule,
-  blockStatus,
   now,
-  selectedDateKey,
   todayKey,
   shiftMinutes,
-  activeFocusHabitId,
-  onSelectDate,
   onSetStatus,
   onToggleStep,
-  onBatchLow,
+  onSnoozeHabit,
+  onSkipHabit,
   onCycleCount,
   onOpenTimer,
-  onEditHabit,
   onToggleTask,
   onToggleTaskSubtask,
-  onEditTask,
   onStartTaskTimer,
-  onShiftDay,
-  onResetShift,
   onOpenSchedule,
 }) => {
-  const isToday = selectedDateKey === todayKey;
-  const activeWindow = blockStatus.activeWindow;
+  const [logSheetOpen, setLogSheetOpen] = useState(false);
 
-  const [viewMode, setViewMode] = useState<TodayViewMode>('timeline');
-  const [openWindows, setOpenWindows] = useState<Record<WindowId, boolean>>(() => ({
-    morning: true,
-    midday: true,
-    afternoon: true,
-    evening: true,
-    night: true,
-  }));
-  const [completedOpen, setCompletedOpen] = useState(false);
-  const [catchUpOpen, setCatchUpOpen] = useState(false);
-
-  useEffect(() => {
-    setOpenWindows((prev) => ({ ...prev, [activeWindow]: true }));
-  }, [activeWindow]);
-
-  const timeline = useMemo(
-    () =>
-      resolveScheduledTimeline(
-        habits,
-        tasks,
-        logs,
-        schedule,
-        selectedDateKey,
-        now,
-        isToday ? shiftMinutes : 0,
-      ),
-    [habits, tasks, logs, schedule, selectedDateKey, now, isToday, shiftMinutes],
-  );
-
-  const weekDays = useMemo(
-    () => getWeekStripDays(habits, logs, selectedDateKey, selectedDateKey, todayKey),
-    [habits, logs, selectedDateKey, todayKey],
+  const focus = useMemo(
+    () => computeLiveFocusState(habits, tasks, logs, schedule, now, shiftMinutes),
+    [habits, tasks, logs, schedule, now, shiftMinutes],
   );
 
   const dayStats = useMemo(
-    () => getDayCompletionStats(habits, logs, selectedDateKey),
-    [habits, logs, selectedDateKey],
+    () => getDayCompletionStats(habits, logs, todayKey, focus.mode),
+    [habits, logs, todayKey, focus.mode],
   );
 
-  const awakeStart = timeline.slots[0].startMinutes;
-  const awakeSpan = Math.max(
-    1,
-    timeline.slots[timeline.slots.length - 1].endMinutes - awakeStart,
-  );
-  const rawMin = now.getHours() * 60 + now.getMinutes();
-  const sleepEnd = timeline.slots[timeline.slots.length - 1].endMinutes;
-  const nowMinutes = sleepEnd > 1440 && rawMin < awakeStart ? rawMin + 1440 : rawMin;
+  const primary = focus.primaryItem;
+  const primaryHabit = primary?.kind === 'habit' ? primary.habit ?? null : null;
+  const primaryTask = primary?.kind === 'task' ? primary.task ?? null : null;
 
-  const heroItem = timeline.nowItem ?? timeline.nextItem;
-  const pendingItems = timeline.items.filter(
-    (item) => item.state !== 'done' && item.state !== 'low',
-  );
-  const doneItems = timeline.items.filter(
-    (item) => item.state === 'done' || item.state === 'low',
-  );
+  const primaryEntry = primaryHabit ? getEntry(logs, todayKey, primaryHabit.id) : null;
+  const primaryBadges = primaryHabit ? getContextualBadges(primaryHabit, todayKey) : [];
+  const primarySteps = primaryHabit ? getStepsForDate(primaryHabit, todayKey) : [];
+  const doneStepSet = new Set(primaryEntry?.completedStepIds ?? []);
 
-  const missedHabitIds = blockStatus.missedWindows.flatMap((w) => w.pendingHabitIds);
-  const missedHabits = habits.filter((h) => missedHabitIds.includes(h.id));
+  const hydrationCount =
+    primaryHabit && primaryHabit.targetCount
+      ? primaryEntry?.count ?? (primaryEntry?.status === 'done' ? primaryHabit.targetCount : 0)
+      : undefined;
 
-  const toggleWindow = (id: WindowId) => {
-    triggerHaptic('light');
-    setOpenWindows((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const renderScheduledRow = (item: (typeof timeline.items)[number]) => {
-    if (item.kind === 'habit' && item.habit) {
-      return (
-        <SwipeHabitRow
-          key={item.key}
-          habit={item.habit}
-          entry={getEntry(logs, selectedDateKey, item.habit.id)}
-          dateKey={selectedDateKey}
-          streak={getHabitStreak(item.habit, logs, selectedDateKey)}
-          badges={getContextualBadges(item.habit, selectedDateKey)}
-          timeLabel={item.startLabel}
-          durationMinutes={item.durationMinutes}
-          scheduleState={item.state}
-          isFocusActive={activeFocusHabitId === item.habit.id}
-          onSetStatus={onSetStatus}
-          onToggleStep={onToggleStep}
-          onCycleCount={onCycleCount}
-          onOpenTimer={onOpenTimer}
-          onEditHabit={onEditHabit}
-        />
-      );
-    }
-
-    if (item.kind === 'task' && item.task) {
-      const task = item.task;
-      const subDone = task.subtasks.filter((s) => s.done).length;
-      return (
-        <div
-          key={item.key}
-          className={`task-schedule-row${task.done ? ' is-done' : ''}${
-            item.state === 'now' ? ' is-now-row' : ''
-          }`}
-          onClick={() => onEditTask(task)}
-        >
-          <button
-            type="button"
-            className="ios-check-hit"
-            onClick={(e) => {
-              e.stopPropagation();
-              triggerHaptic(task.done ? 'light' : 'success');
-              onToggleTask(task);
-            }}
-            aria-label={task.done ? `Reopen ${task.title}` : `Complete ${task.title}`}
-          >
-            <span className={`ios-check-circle${task.done ? ' is-done' : ''}`}>
-              {task.done && <CheckIcon size={16} />}
-            </span>
-          </button>
-
-          <div className="habit-icon-badge is-task">
-            <TasksIcon size={18} />
-          </div>
-
-          <div className="ios-habit-copy">
-            <div className="ios-habit-title-row">
-              <span className="ios-habit-title">{task.title}</span>
-              <span className="micro-badge is-solid">TASK</span>
-              {task.priority === 'high' && (
-                <span className="micro-badge is-solid">HIGH</span>
-              )}
-              {item.state === 'now' && (
-                <span className="micro-badge is-solid">NOW</span>
-              )}
-            </div>
-            <div className="ios-habit-sub">
-              <span className="mono time-strong">
-                {item.startLabel} · {item.durationMinutes}m
-              </span>
-              {task.subtasks.length > 0 && (
-                <span className="mono">{` · ${subDone}/${task.subtasks.length} steps`}</span>
-              )}
-              {task.notes && ` · ${task.notes}`}
-            </div>
-          </div>
-
-          {!task.done && (
-            <button
-              type="button"
-              className="ios-play-pill"
-              onClick={(e) => {
-                e.stopPropagation();
-                triggerHaptic('medium');
-                onStartTaskTimer(task);
-              }}
-              aria-label={`Start ${task.durationMinutes}m timer for ${task.title}`}
-            >
-              <PlayIcon size={11} />
-              <span className="mono">{task.durationMinutes}m</span>
-            </button>
-          )}
-        </div>
-      );
-    }
-
-    return null;
+  const renderNextPreview = (item: ScheduledItem) => {
+    const title = item.kind === 'habit' ? item.habit!.title : item.task!.title;
+    return (
+      <div className="up-next-strip" aria-label="Up next">
+        <span className="up-next-tag mono">NEXT</span>
+        <span className="up-next-time mono">{item.startLabel}</span>
+        <span className="up-next-title">{title}</span>
+      </div>
+    );
   };
 
   return (
-    <div className="tab-panel">
-      <WeekStrip
-        days={weekDays}
-        onSelectDay={onSelectDate}
-        onShiftWeek={(delta) => onSelectDate(shiftDateKey(selectedDateKey, delta))}
-      />
-
-      {isToday && heroItem && (
-        <RightNowCard
-          item={heroItem}
-          isLiveNow={heroItem.state === 'now'}
-          nowMinutes={nowMinutes}
-          dateKey={selectedDateKey}
-          habitEntry={
-            heroItem.kind === 'habit' && heroItem.habit
-              ? getEntry(logs, selectedDateKey, heroItem.habit.id)
-              : undefined
-          }
-          shiftMinutes={shiftMinutes}
-          onCompleteHabit={onSetStatus}
-          onToggleHabitStep={onToggleStep}
-          onStartHabitTimer={onOpenTimer}
-          onToggleTask={onToggleTask}
-          onToggleTaskSubtask={onToggleTaskSubtask}
-          onStartTaskTimer={onStartTaskTimer}
-          onShiftDay={onShiftDay}
-          onResetShift={onResetShift}
-        />
-      )}
-
-      {isToday ? (
+    <div className="tab-panel now-stage">
+      {/* Minimal Status Bar: Holiday/College Mode + Today Progress */}
+      <div className="now-meta-row">
         <button
           type="button"
-          className="day-ribbon-card"
+          className="mode-pill"
           onClick={() => {
             triggerHaptic('light');
             onOpenSchedule();
           }}
         >
-          <div className="day-ribbon-head">
-            <span className="day-ribbon-title">{blockStatus.activeSlot.label}</span>
-            <div className="day-ribbon-right">
-              <span className="day-ribbon-countdown mono">
-                {blockStatus.remainingLabel}
-              </span>
-              <ChevronRightIcon size={16} className="muted-icon" />
-            </div>
-          </div>
-
-          <div className="day-ribbon-bar" aria-hidden="true">
-            {timeline.slots.map((slot) => {
-              const widthPct = ((slot.endMinutes - slot.startMinutes) / awakeSpan) * 100;
-              const isCurrent = slot.id === activeWindow && !blockStatus.isPastSleep;
-              return (
-                <div
-                  key={slot.id}
-                  className={`day-ribbon-seg${isCurrent ? ' is-current' : ''}`}
-                  style={{
-                    width: `${widthPct}%`,
-                    background: isCurrent ? '#ffffff' : RIBBON_SHADES[slot.id],
-                  }}
-                />
-              );
-            })}
-            <span
-              className="day-ribbon-needle"
-              style={{
-                left: `${Math.max(1, Math.min(99, blockStatus.dayProgress * 100))}%`,
-              }}
-            />
-          </div>
-
-          <div className="day-ribbon-foot mono">
-            <span>{blockStatus.nextLabel}</span>
-            <span>
-              {doneItems.length}/{timeline.items.length} done
-            </span>
-          </div>
+          <span className="mode-dot" aria-hidden="true" />
+          <span className="mono">{focus.holidayInfo.label}</span>
+          <ChevronRightIcon size={14} className="muted-icon" />
         </button>
-      ) : (
-        <div className="past-day-banner">
-          <div className="past-day-copy">
-            <strong>
-              {selectedDateKey < todayKey ? 'Viewing Past Day' : 'Upcoming Day'}
-            </strong>
-            <span className="mono">
-              {dayStats.doneCount + dayStats.lowCount}/{dayStats.scheduledCount} habits ·{' '}
-              {dayStats.percent}%
-            </span>
-          </div>
-          <button
-            type="button"
-            className="choice-pill is-selected"
-            onClick={() => {
-              triggerHaptic('light');
-              onSelectDate(todayKey);
-            }}
-          >
-            Back to Today
-          </button>
-        </div>
-      )}
 
-      {isToday && (shiftMinutes > 0 || blockStatus.hasCatchUp) && (
-        <div className="utility-strip">
-          {shiftMinutes > 0 && (
-            <button
-              type="button"
-              className="utility-pill"
-              onClick={() => {
-                triggerHaptic('light');
-                onResetShift();
-              }}
-            >
-              <FastForwardIcon size={14} />
-              <span className="mono">Shifted +{shiftMinutes}m · Reset</span>
-            </button>
-          )}
-          {blockStatus.hasCatchUp && (
-            <button
-              type="button"
-              className="utility-pill is-solid"
-              onClick={() => {
-                triggerHaptic('light');
-                setCatchUpOpen(true);
-              }}
-            >
-              <LowBoltIcon size={14} />
-              <span>
-                {blockStatus.totalMissedPendingCount} unlogged earlier · Catch up
-              </span>
-            </button>
-          )}
-        </div>
-      )}
+        <span className="now-progress-text mono">
+          {focus.completedItems.length}/{focus.allTodayItems.length}
+        </span>
+      </div>
 
-      <SegmentedControl<TodayViewMode>
-        ariaLabel="Schedule view"
-        value={viewMode}
-        onChange={setViewMode}
-        options={[
-          { value: 'timeline', label: 'Full Schedule' },
-          { value: 'pending', label: `Pending (${pendingItems.length})` },
-        ]}
-      />
-
-      {viewMode === 'timeline' && (
-        <div className="ios-timeline">
-          {timeline.slots.map((slot, index) => {
-            const slotItems = timeline.items.filter((i) => i.windowId === slot.id);
-            if (slotItems.length === 0) return null;
-
-            const slotPending = slotItems.filter(
-              (i) => i.state !== 'done' && i.state !== 'low',
-            );
-            const doneCount = slotItems.length - slotPending.length;
-            const isCurrent = isToday && slot.id === activeWindow;
-            const isOpen = openWindows[slot.id];
-            const isLast = index === timeline.slots.length - 1;
-            const allDone = doneCount === slotItems.length;
-
-            return (
-              <section
-                key={slot.id}
-                className={`timeline-node${isCurrent ? ' is-current' : ''}`}
-              >
-                <div className="timeline-rail-col" aria-hidden="true">
-                  <span
-                    className={`timeline-dot${isCurrent ? ' is-live' : ''}${
-                      allDone ? ' is-done' : ''
-                    }`}
-                  />
-                  {!isLast && <span className="timeline-line" />}
-                </div>
-
-                <div className="timeline-content">
-                  <button
-                    type="button"
-                    className="timeline-head"
-                    onClick={() => toggleWindow(slot.id)}
-                    aria-expanded={isOpen}
-                  >
-                    <div className="timeline-head-left">
-                      <span className="timeline-block-name">{slot.label}</span>
-                      {isCurrent && <span className="micro-badge is-solid">NOW</span>}
-                      <span className="timeline-clock mono">{slot.rangeLabel}</span>
-                    </div>
-                    <div className="timeline-head-right">
-                      <span className="timeline-count mono">
-                        {doneCount}/{slotItems.length}
-                      </span>
-                      <ChevronDownIcon
-                        size={18}
-                        className={`chevron-icon${isOpen ? ' is-open' : ''}`}
-                      />
-                    </div>
-                  </button>
-
-                  <div className={`accordion-wrap${isOpen ? ' is-open' : ''}`}>
-                    <div className="accordion-inner">
-                      <div className="inset-group">
-                        {slotPending.length > 0 ? (
-                          slotPending.map((item) => renderScheduledRow(item))
-                        ) : (
-                          <div className="inset-empty-row">
-                            <CheckIcon size={16} />
-                            <span>All {slot.label.toLowerCase()} items finished.</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
-
-      {viewMode === 'pending' && (
-        <div className="inset-group">
-          {pendingItems.length > 0 ? (
-            pendingItems.map((item) => renderScheduledRow(item))
-          ) : (
-            <div className="inset-empty-row is-centered">
-              <CheckIcon size={18} />
-              <span>Everything scheduled for today is complete!</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {pendingItems.length > 0 && (
-        <div className="gesture-hint">
-          Tap any row for step-by-step guide · Swipe right = Done · Left = Low
-        </div>
-      )}
-
-      <section className="completed-group">
-        <button
-          type="button"
-          className="completed-head"
-          onClick={() => {
-            triggerHaptic('light');
-            setCompletedOpen((prev) => !prev);
-          }}
-          aria-expanded={completedOpen}
+      {/* ===================== CENTER STAGE: ONE THING AT A TIME ===================== */}
+      {primary && (
+        <section
+          className={`focus-card${focus.stage === 'active' ? ' is-live' : ''}`}
+          aria-label="Current single focus"
         >
-          <span className="completed-title">
-            Completed ({doneItems.length})
-          </span>
-          <div className="timeline-head-right">
-            <span className="timeline-count mono">{dayStats.percent}%</span>
-            <ChevronDownIcon
-              size={18}
-              className={`chevron-icon${completedOpen ? ' is-open' : ''}`}
-            />
-          </div>
-        </button>
+          <div className="focus-card-top">
+            <div className="focus-kicker-wrap">
+              <span
+                className={`live-pulse-dot${focus.stage === 'active' ? '' : ' is-dim'}`}
+                aria-hidden="true"
+              />
+              <span className="focus-kicker mono">
+                {focus.stage === 'active'
+                  ? primary.rolledOver
+                    ? 'FLEXIBLE · DO NOW'
+                    : `NOW · ${formatDurationShort(focus.minutesRemaining)} LEFT`
+                  : focus.minutesUntilNext <= 1
+                    ? 'STARTING NOW'
+                    : `STARTS IN ${formatDurationShort(focus.minutesUntilNext)}`}
+              </span>
+            </div>
 
-        <div className={`accordion-wrap${completedOpen ? ' is-open' : ''}`}>
-          <div className="accordion-inner">
-            <div className="inset-group" style={{ marginTop: 8 }}>
-              {doneItems.length > 0 ? (
-                doneItems.map((item) => renderScheduledRow(item))
+            <span className="focus-clock-chip mono">{primary.startLabel}</span>
+          </div>
+
+          <div className="focus-card-head">
+            <div className="focus-icon-box">
+              {primaryHabit ? (
+                <HabitGlyph icon={resolveHabitIcon(primaryHabit)} size={26} />
               ) : (
-                <div className="inset-empty-row">
-                  <span>No items completed yet today.</span>
-                </div>
+                <TasksIcon size={25} />
               )}
             </div>
+            <div className="focus-head-copy">
+              <h2 className="focus-title">
+                {primaryHabit ? primaryHabit.title : primaryTask?.title}
+              </h2>
+              <div className="focus-subtitle">
+                <ClockIcon size={14} />
+                <span className="mono">
+                  {primary.rangeLabel} · {primary.durationMinutes}m
+                </span>
+              </div>
+            </div>
           </div>
-        </div>
-      </section>
 
-      {catchUpOpen && (
+          {(primaryBadges.length > 0 || (primaryHabit?.optional ?? false)) && (
+            <div className="focus-badges">
+              {primaryBadges.map((b) => (
+                <span key={b} className="micro-badge is-solid">
+                  {b}
+                </span>
+              ))}
+              {primaryHabit?.optional && (
+                <span className="micro-badge">OPTIONAL</span>
+              )}
+            </div>
+          )}
+
+          {/* Hydration Interactive Bar (only if Hydration is the active item) */}
+          {primaryHabit?.targetCount && hydrationCount !== undefined && (
+            <button
+              type="button"
+              className="focus-hydration-btn"
+              onClick={() => {
+                triggerHaptic(
+                  hydrationCount + 1 >= primaryHabit.targetCount! ? 'success' : 'light',
+                );
+                onCycleCount(primaryHabit);
+              }}
+            >
+              <div className="droplet-segments">
+                {Array.from({ length: primaryHabit.targetCount }, (_, i) => (
+                  <span
+                    key={i}
+                    className={`droplet-seg is-lg${i < hydrationCount ? ' is-filled' : ''}`}
+                  />
+                ))}
+              </div>
+              <span className="mono focus-hydration-label">
+                Tap bottle · {hydrationCount}/{primaryHabit.targetCount}
+              </span>
+            </button>
+          )}
+
+          {/* Ordered Micro-Steps (clean, calm, one tap each) */}
+          {primaryHabit && primarySteps.length > 0 && (
+            <div className="focus-steps">
+              {primarySteps.map((step, idx) => {
+                const checked = doneStepSet.has(step.id);
+                const isNextStep =
+                  !checked &&
+                  primarySteps.findIndex((s) => !doneStepSet.has(s.id)) === idx;
+                return (
+                  <button
+                    key={step.id}
+                    type="button"
+                    className={`focus-step-item${checked ? ' is-checked' : ''}${
+                      isNextStep ? ' is-current-step' : ''
+                    }`}
+                    onClick={() => {
+                      triggerHaptic(checked ? 'light' : 'success');
+                      onToggleStep(primaryHabit, step.id);
+                    }}
+                  >
+                    <span className={`step-box is-hero${checked ? ' is-checked' : ''}`}>
+                      {checked ? (
+                        <CheckIcon size={14} />
+                      ) : (
+                        <span className="mono">{idx + 1}</span>
+                      )}
+                    </span>
+                    <span className="focus-step-text">{step.label}</span>
+                    {step.durationMin && (
+                      <span className="focus-step-dur mono">{step.durationMin}m</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {primaryTask && primaryTask.subtasks.length > 0 && (
+            <div className="focus-steps">
+              {primaryTask.subtasks.map((st, idx) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`focus-step-item${st.done ? ' is-checked' : ''}`}
+                  onClick={() => {
+                    triggerHaptic(st.done ? 'light' : 'success');
+                    onToggleTaskSubtask(primaryTask.id, st.id);
+                  }}
+                >
+                  <span className={`step-box is-hero${st.done ? ' is-checked' : ''}`}>
+                    {st.done ? <CheckIcon size={14} /> : <span className="mono">{idx + 1}</span>}
+                  </span>
+                  <span className="focus-step-text">{st.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Primary Actions */}
+          <div className="focus-primary-actions">
+            <button
+              type="button"
+              className="hero-btn-primary"
+              onClick={() => {
+                triggerHaptic('success');
+                if (primaryHabit) onSetStatus(primaryHabit, 'done');
+                else if (primaryTask) onToggleTask(primaryTask);
+              }}
+            >
+              <CheckIcon size={19} />
+              <span>Done</span>
+            </button>
+
+            <button
+              type="button"
+              className="hero-btn-secondary"
+              onClick={() => {
+                triggerHaptic('medium');
+                if (primaryHabit) onOpenTimer(primaryHabit);
+                else if (primaryTask) onStartTaskTimer(primaryTask);
+              }}
+            >
+              <PlayIcon size={14} />
+              <span>Focus</span>
+            </button>
+          </div>
+
+          {/* Human-Friendly Low-Friction Escape Hatches (zero guilt) */}
+          {primaryHabit && (
+            <div className="focus-secondary-actions">
+              <button
+                type="button"
+                className="soft-pill-btn"
+                onClick={() => {
+                  triggerHaptic('medium');
+                  onSetStatus(primaryHabit, 'low');
+                }}
+              >
+                <LowBoltIcon size={14} />
+                <span>Too Tired (Low)</span>
+              </button>
+
+              <button
+                type="button"
+                className="soft-pill-btn"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onSnoozeHabit(primaryHabit, 30);
+                }}
+              >
+                <FastForwardIcon size={13} />
+                <span>+30m Later</span>
+              </button>
+
+              <button
+                type="button"
+                className="soft-pill-btn is-dim"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onSkipHabit(primaryHabit);
+                }}
+              >
+                <span>Skip</span>
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Calm Day Complete State */}
+      {focus.stage === 'day_complete' && (
+        <section className="day-done-card" aria-label="Day complete">
+          <div className="day-done-icon">
+            <MoonIcon size={28} />
+          </div>
+          <h2 className="day-done-title">You&apos;re done for today</h2>
+          <p className="day-done-sub">
+            {dayStats.percent}% completed · Put the phone away and recharge for tomorrow.
+          </p>
+        </section>
+      )}
+
+      {/* ONLY ONE quiet "Up Next" line — zero overwhelm */}
+      {focus.nextItem && renderNextPreview(focus.nextItem)}
+
+      {/* ===================== NIGHT SUMMARY & TOMORROW BRIEF ===================== */}
+      {/* Surfaces automatically at night (>= 9:00 PM) or when daytime items finish */}
+      {focus.showNightSummary && (
+        <section className="night-brief-card" aria-label="Night summary and tomorrow preview">
+          <div className="night-brief-head">
+            <div className="night-brief-title-row">
+              <MoonIcon size={18} />
+              <span>Night Summary &amp; Tomorrow</span>
+            </div>
+            <span className="night-score-pill mono">{dayStats.percent}% today</span>
+          </div>
+
+          <div className="night-tomorrow-box">
+            <div className="night-tomorrow-top">
+              <span className="night-tomorrow-label">TOMORROW</span>
+              <span className="mono night-tomorrow-date">
+                {focus.tomorrowBrief.friendlyDate}
+              </span>
+            </div>
+
+            <div className="night-tomorrow-main">
+              <strong>
+                Wake at {focus.tomorrowBrief.wakeLabel}
+              </strong>
+              <span>
+                {focus.tomorrowBrief.mode === 'holiday'
+                  ? 'Holiday Schedule'
+                  : 'College Schedule'}
+                {' · '}
+                {focus.tomorrowBrief.scheduledHabitsCount} anchors
+                {focus.tomorrowBrief.scheduledTasksCount > 0
+                  ? ` · ${focus.tomorrowBrief.scheduledTasksCount} task${
+                      focus.tomorrowBrief.scheduledTasksCount > 1 ? 's' : ''
+                    }`
+                  : ''}
+              </span>
+            </div>
+
+            {focus.tomorrowBrief.specialTags.length > 0 && (
+              <div className="focus-badges">
+                {focus.tomorrowBrief.specialTags.map((tag) => (
+                  <span key={tag} className="micro-badge is-solid">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Quiet Footer Action — ONLY opens if user explicitly wants to log what they did earlier today */}
+      <div className="quiet-footer-wrap">
+        <button
+          type="button"
+          className="quiet-footer-btn"
+          onClick={() => {
+            triggerHaptic('light');
+            setLogSheetOpen(true);
+          }}
+        >
+          <span>
+            Log what you did today ({focus.completedItems.length}/{focus.allTodayItems.length})
+          </span>
+          <ChevronRightIcon size={15} />
+        </button>
+      </div>
+
+      {/* Optional Today Quick-Log Sheet (only opens on tap — never clutters main screen) */}
+      {logSheetOpen && (
         <div
           className="overlay-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Catch up earlier habits"
+          aria-label="Log today's items"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setCatchUpOpen(false);
+            if (e.target === e.currentTarget) setLogSheetOpen(false);
           }}
         >
           <div className="sheet-panel">
             <div className="sheet-handle" aria-hidden="true" />
             <div className="panel-head">
-              <span className="sheet-title">Catch Up</span>
+              <span className="sheet-title">Today&apos;s Check-In</span>
               <button
                 type="button"
                 className="round-chrome-btn"
-                onClick={() => setCatchUpOpen(false)}
-                aria-label="Close catch up"
+                onClick={() => setLogSheetOpen(false)}
+                aria-label="Close today check-in"
               >
                 <CloseIcon size={19} />
               </button>
             </div>
 
             <div className="catchup-sheet-sub">
-              Log missed habits below — Low-Energy (0.5) protects your streak smoothly.
+              Quickly tick anything you already finished today. Low (0.5) keeps your streak safe.
             </div>
 
-            {missedHabits.length > 0 ? (
-              <>
-                <div className="inset-group">
-                  {missedHabits.map((habit) => (
-                    <div className="catchup-item" key={habit.id}>
+            <div className="inset-group">
+              {focus.allTodayItems.map((item) => {
+                if (item.kind === 'habit' && item.habit) {
+                  const habit = item.habit;
+                  const entry = getEntry(logs, todayKey, habit.id);
+                  const isDone = entry.status === 'done';
+                  const isLow = entry.status === 'low';
+                  return (
+                    <div className="catchup-item" key={item.key}>
                       <div className="catchup-item-left">
                         <span className="habit-icon-badge is-sm">
                           <HabitGlyph icon={resolveHabitIcon(habit)} size={16} />
                         </span>
                         <div className="catchup-item-copy">
                           <strong>{habit.title}</strong>
-                          <span>{habit.lowEnergyTarget}</span>
+                          <span className="mono">{item.startLabel}</span>
                         </div>
                       </div>
                       <div className="catchup-item-btns">
                         <button
                           type="button"
-                          className="mini-action-btn"
+                          className={`mini-action-btn${isLow ? ' is-solid' : ''}`}
                           onClick={() => {
                             triggerHaptic('medium');
-                            onSetStatus(habit, 'low');
+                            onSetStatus(habit, isLow ? 'none' : 'low');
                           }}
                         >
                           Low
                         </button>
                         <button
                           type="button"
-                          className="mini-action-btn is-solid"
+                          className={`mini-action-btn${isDone ? ' is-solid' : ''}`}
                           onClick={() => {
                             triggerHaptic('success');
-                            onSetStatus(habit, 'done');
+                            onSetStatus(habit, isDone ? 'none' : 'done');
                           }}
                         >
-                          Done
+                          {isDone ? 'Done ✓' : 'Done'}
                         </button>
                       </div>
                     </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => {
-                    triggerHaptic('success');
-                    onBatchLow(missedHabitIds);
-                    setCatchUpOpen(false);
-                  }}
-                >
-                  <LowBoltIcon size={16} />
-                  Protect All (Mark Low)
-                </button>
-              </>
-            ) : (
-              <div className="inset-empty-row is-centered">
-                <CheckIcon size={17} />
-                <span>All earlier blocks caught up.</span>
-              </div>
-            )}
+                  );
+                }
+
+                if (item.kind === 'task' && item.task) {
+                  const task = item.task;
+                  return (
+                    <div className="catchup-item" key={item.key}>
+                      <div className="catchup-item-left">
+                        <span className="habit-icon-badge is-sm is-task">
+                          <TasksIcon size={15} />
+                        </span>
+                        <div className="catchup-item-copy">
+                          <strong>{task.title}</strong>
+                          <span className="mono">Task · {item.startLabel}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`mini-action-btn${task.done ? ' is-solid' : ''}`}
+                        onClick={() => {
+                          triggerHaptic('success');
+                          onToggleTask(task);
+                        }}
+                      >
+                        {task.done ? 'Done ✓' : 'Done'}
+                      </button>
+                    </div>
+                  );
+                }
+
+                return null;
+              })}
+            </div>
           </div>
         </div>
       )}
