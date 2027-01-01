@@ -1,23 +1,14 @@
 # Habit OS — Progress
 
-## Milestone 1: Core Shell & OLED Monochrome UI (DONE)
-- [x] `AGENTS.md`, Vite/TS/Vitest config, PWA manifest & monochrome icon.
-- [x] Pre-seeded habits, pure logic, 3-tab OLED UI, Focus Timer modal.
+## Milestone 1–4: Core Shell, Auto-Schedule, iOS Monochrome & Tasks (DONE)
+- [x] Versioned `localStorage` (`v1/v2 → v3`), Capacitor 7 Android APK CI, Dynamic Island Focus Timer, `Tasks` tab, detailed `Stats`.
 
-## Milestone 2: Auto Time-Management, Native Android UX & Detailed Stats (DONE)
-- [x] Dynamic time-management engine (`src/logic/schedule.ts`), Capacitor bridge (`src/native/bridge.ts`), GitHub Actions APK workflow (`.github/workflows/build-apk.yml`).
-
-## Milestone 3: iOS 18 Monochrome Overhaul & Dynamic Island (DONE)
-- [x] OLED tonal elevation, sliding `SegmentedControl`, `IosSwitch`, `ProgressRing`, 7-day `WeekStrip`, persistent `DynamicIslandPill` Focus Timer logging `focusMinutes`.
-
-## Milestone 4: Big-Text Smoothness, Distributed 23-Habit Schedule, Steps & Tasks (DONE)
-- [x] Schema bumped `v2 → v3` (`src/save/storage.ts`, `src/types.ts`) preserving all v1/v2 saves and enriching seeded habits with exact step checklists & durations.
-- [x] Balanced **23-habit full-day distribution** (`src/data/defaultHabits.ts`): Morning (6), College (4), Afternoon (4 incl. Mon/Thu workout & recovery-day walk), Evening (6), Night (3) with weekday-aware `HAIR WASH` & `SERUM` micro-steps.
-- [x] Minute-by-minute auto-scheduler (`computeScheduledTimeline` / `resolveScheduledTimeline`) merging habits + dated tasks with `+15m` running-late day shift.
-- [x] New **`RightNowCard`** hero module on `Today` with live countdown, interactive ordered step checklist, `+15m` shift chip, and big `Mark Done` / `Start` buttons.
-- [x] New **`Tasks` tab** (`TasksTab.tsx`, `TaskEditorSheet.tsx`) + 4-tab floating dock (`Today · Tasks · Stats · Routine` + `+` FAB).
-- [x] Big-text typography scale (`16px` base, `36px` headers, `16.5px` row titles, `24px` hero card) + smooth GPU-friendly CSS Grid accordion drawers (zero `backdrop-filter: blur()`).
-- [x] Updated unit tests (`habits.test.ts`, `schedule.test.ts`) + timed task notifications in `src/native/bridge.ts`.
+## Milestone 5: Single-Focus Psychology Engine & 35-Day Holiday Mode (DONE)
+- [x] **Holiday Mode (Jan 1 – Feb 4, 2027 · 35 days) & College Mode Auto-Switcher** (`resolveScheduleMode`, `getHolidayCountdown` in `src/logic/schedule.ts`), configurable in `Plan` tab (`Auto | Holiday | College`).
+- [x] **Zero-Clutter Single-Focus Engine (`src/logic/engine.ts`):** Processes the full distributed timetable silently in the background, surfaces ONLY **1 active focus card** + **1 quiet `NEXT` line** on `Now`, rolls flexible habits forward without guilt, and hides expired past items from the main canvas.
+- [x] **Human-Friendly Controls (`src/ui/TodayTab.tsx`):** Big `Done` / `Focus` buttons, one-tap `Too Tired (Low)`, `+30m Later` snooze, `Skip`, and collapsible `Log what you did today` sheet.
+- [x] **Time-Gated Night Summary & Tomorrow Brief:** Automatically appears from 9:00 PM onwards (or when daytime items finish) with today's score + tomorrow's Wake time, mode, and special rotation badges (`HOME WORKOUT`, `HAIR WASH`, `SERUM`, tasks).
+- [x] **Lean 17-Habit Routine (`src/data/defaultHabits.ts`):** Mode-filtered (`holiday` vs `college`) with exact step-by-step micro-checklists.
 
 ## Stack
 - React 18 · TypeScript 5.7 · Vite 6 · Vitest 3 · Capacitor 7 (cloud APK)

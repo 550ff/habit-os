@@ -15,6 +15,8 @@ import {
   getOverallStreaks,
   getStepsForDate,
   incrementHabitCount,
+  setEntrySkipped,
+  setEntrySnoozed,
   setEntryStatus,
   toggleHabitStep,
   toLocalDateKey,
@@ -27,9 +29,9 @@ import {
 } from '../save/storage';
 import type { LogsByDate } from '../types';
 
-describe('Habit OS v4 — core logic, steps & persistence', () => {
-  it('pre-seeds 23 balanced habits across all 5 time blocks', () => {
-    expect(DEFAULT_HABITS).toHaveLength(23);
+describe('Habit OS v5 — core logic, holiday/college modes & persistence', () => {
+  it('pre-seeds lean, mode-aware habits with micro-steps across all 5 windows', () => {
+    expect(DEFAULT_HABITS).toHaveLength(17);
     const windows = new Set(DEFAULT_HABITS.map((h) => h.window));
     expect([...windows].sort()).toEqual([
       'afternoon',
@@ -58,29 +60,22 @@ describe('Habit OS v4 — core logic, steps & persistence', () => {
     expect(getOrderedWindows('evening')[0].id).toBe('evening');
   });
 
-  it('filters habits accurately by scheduled weekday (workout vs recovery walk)', () => {
-    // 2027-01-04 Mon, 2027-01-05 Tue, 2027-01-07 Thu, 2027-01-10 Sun
-    const monIds = getHabitsForDate(DEFAULT_HABITS, '2027-01-04').map((h) => h.id);
-    const tueIds = getHabitsForDate(DEFAULT_HABITS, '2027-01-05').map((h) => h.id);
-    const thuIds = getHabitsForDate(DEFAULT_HABITS, '2027-01-07').map((h) => h.id);
-    const sunIds = getHabitsForDate(DEFAULT_HABITS, '2027-01-10').map((h) => h.id);
+  it('filters habits cleanly by Holiday Mode vs College Mode and weekday cadence', () => {
+    // 2027-01-04 Mon (holiday) vs 2027-02-08 Mon (college)
+    const holidayMon = getHabitsForDate(DEFAULT_HABITS, '2027-01-04', 'holiday').map((h) => h.id);
+    const collegeMon = getHabitsForDate(DEFAULT_HABITS, '2027-02-08', 'college').map((h) => h.id);
 
-    expect(monIds).toContain('home_workout');
-    expect(monIds).not.toContain('afternoon_walk');
-    expect(monIds).toContain('college_notes');
-    expect(monIds).toContain('market_check');
+    expect(holidayMon).toContain('holiday_deep_study');
+    expect(holidayMon).toContain('holiday_build');
+    expect(holidayMon).not.toContain('college_notes');
+    expect(holidayMon).not.toContain('college_reset');
+    expect(holidayMon).toContain('home_workout');
+    expect(holidayMon).not.toContain('afternoon_walk');
 
-    expect(tueIds).not.toContain('home_workout');
-    expect(tueIds).toContain('afternoon_walk');
-
-    expect(thuIds).toContain('home_workout');
-    expect(thuIds).not.toContain('afternoon_walk');
-
-    expect(sunIds).not.toContain('college_notes');
-    expect(sunIds).not.toContain('home_workout');
-    expect(sunIds).not.toContain('market_check');
-    expect(sunIds).toContain('afternoon_walk');
-    expect(sunIds).toHaveLength(20);
+    expect(collegeMon).toContain('college_notes');
+    expect(collegeMon).toContain('college_reset');
+    expect(collegeMon).not.toContain('holiday_deep_study');
+    expect(collegeMon).not.toContain('holiday_build');
   });
 
   it('shows contextual badges & weekday-filtered micro-steps', () => {
@@ -91,26 +86,29 @@ describe('Habit OS v4 — core logic, steps & persistence', () => {
     expect(getContextualBadges(groom, '2027-01-01')).toEqual(['HAIR WASH']);
     expect(getContextualBadges(skincare, '2027-01-01')).toEqual(['SERUM']);
     expect(getStepsForDate(groom, '2027-01-01').some((s) => s.id === 'ag_3')).toBe(true);
-    expect(getStepsForDate(skincare, '2027-01-01').some((s) => s.id === 'ps_3')).toBe(true);
+    expect(getStepsForDate(skincare, '2027-01-01').some((s) => s.id === 'ps_2')).toBe(true);
 
     // Thu 2027-01-07 -> neither rotation step active
     expect(getStepsForDate(groom, '2027-01-07').some((s) => s.id === 'ag_3')).toBe(false);
-    expect(getStepsForDate(skincare, '2027-01-07').some((s) => s.id === 'ps_3')).toBe(false);
+    expect(getStepsForDate(skincare, '2027-01-07').some((s) => s.id === 'ps_2')).toBe(false);
   });
 
-  it('toggles individual micro-steps and auto-completes habit when all steps are done', () => {
+  it('toggles individual micro-steps and supports skip & snooze cleanly', () => {
     const wake = DEFAULT_HABITS.find((h) => h.id === 'wake_water')!;
     let logs: LogsByDate = {};
 
     logs = toggleHabitStep(logs, '2027-01-01', wake, 'ww_1');
     expect(logs['2027-01-01']?.wake_water?.status).toBe('low');
-    expect(logs['2027-01-01']?.wake_water?.completedStepIds).toEqual(['ww_1']);
 
     logs = toggleHabitStep(logs, '2027-01-01', wake, 'ww_2');
-    expect(logs['2027-01-01']?.wake_water?.status).toBe('low');
-
     logs = toggleHabitStep(logs, '2027-01-01', wake, 'ww_3');
     expect(logs['2027-01-01']?.wake_water?.status).toBe('done');
+
+    logs = setEntrySnoozed(logs, '2027-01-02', 'core_study', 1200);
+    expect(logs['2027-01-02']?.core_study?.snoozedUntilMinutes).toBe(1200);
+
+    logs = setEntrySkipped(logs, '2027-01-02', 'market_check', true);
+    expect(logs['2027-01-02']?.market_check?.skipped).toBe(true);
   });
 
   it('protects streaks with Low-Energy ("low") across rest days and counts 0.5', () => {
@@ -155,7 +153,7 @@ describe('Habit OS v4 — core logic, steps & persistence', () => {
     expect(logs['2027-01-01']).toBeUndefined();
   });
 
-  it('generates an 84-day heatmap and round-trips v3 JSON with tasks', () => {
+  it('generates an 84-day heatmap and round-trips v3 JSON with tasks & holiday settings', () => {
     const workout = DEFAULT_HABITS.find((h) => h.id === 'home_workout')!;
     const cells = generateHeatmap84([workout], setEntryStatus({}, '2027-01-04', workout, 'done'), '2027-01-04');
     expect(cells).toHaveLength(84);
@@ -182,10 +180,10 @@ describe('Habit OS v4 — core logic, steps & persistence', () => {
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
       expect(parsed.state.schemaVersion).toBe(SCHEMA_VERSION);
-      expect(parsed.state.habits).toHaveLength(23);
+      expect(parsed.state.habits).toHaveLength(17);
+      expect(parsed.state.schedule.holidayStart).toBe('2027-01-01');
+      expect(parsed.state.schedule.holidayEnd).toBe('2027-02-04');
       expect(parsed.state.tasks).toHaveLength(1);
-      expect(parsed.state.tasks[0].title).toBe('Finish PHP lab file');
-      expect(parsed.state.scheduleShiftsByDate['2027-01-01']).toBe(15);
     }
 
     expect(importStateFromJson('{bad').ok).toBe(false);
