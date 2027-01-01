@@ -1,35 +1,91 @@
 import type {
   ActiveBlockStatus,
   Habit,
+  HolidayCountdownInfo,
   LogsByDate,
   MissedWindowInfo,
   ScheduledItem,
   ScheduledItemStatus,
   ScheduledTimeline,
+  ScheduleMode,
   ScheduleSettings,
   TaskItem,
   WindowId,
   WindowSlot,
 } from '../types';
 import {
+  diffDateKeys,
   getEntry,
   getHabitsForDate,
+  isValidDateKey,
   toLocalDateKey,
   WINDOW_BY_ID,
 } from './habits';
 
+export const DEFAULT_HOLIDAY_START = '2027-01-01';
+export const DEFAULT_HOLIDAY_END = '2027-02-04';
+
 export const DEFAULT_SCHEDULE: ScheduleSettings = {
-  wakeTime: '07:00',
+  wakeTime: '07:30',
   collegeStart: '09:30',
   collegeEnd: '16:00',
   sleepTime: '23:30',
   notificationsEnabled: true,
+  modePref: 'auto',
+  holidayStart: DEFAULT_HOLIDAY_START,
+  holidayEnd: DEFAULT_HOLIDAY_END,
 };
 
 const TIME_RE = /^(\d{1,2}):(\d{2})$/;
 
 export function cloneDefaultSchedule(): ScheduleSettings {
   return { ...DEFAULT_SCHEDULE };
+}
+
+/** Resolves whether `dateKey` runs in Holiday Mode or College Mode. */
+export function resolveScheduleMode(
+  schedule: ScheduleSettings,
+  dateKey: string,
+): ScheduleMode {
+  const pref = schedule.modePref ?? 'auto';
+  if (pref === 'holiday' || pref === 'college') return pref;
+
+  const start = schedule.holidayStart ?? DEFAULT_HOLIDAY_START;
+  const end = schedule.holidayEnd ?? DEFAULT_HOLIDAY_END;
+  if (isValidDateKey(start) && isValidDateKey(end) && dateKey >= start && dateKey <= end) {
+    return 'holiday';
+  }
+  return 'college';
+}
+
+export function getHolidayCountdown(
+  schedule: ScheduleSettings,
+  dateKey: string,
+): HolidayCountdownInfo {
+  const mode = resolveScheduleMode(schedule, dateKey);
+  const start = schedule.holidayStart ?? DEFAULT_HOLIDAY_START;
+  const end = schedule.holidayEnd ?? DEFAULT_HOLIDAY_END;
+
+  if (mode === 'holiday' && isValidDateKey(start) && isValidDateKey(end) && end >= start) {
+    const totalDays = Math.max(1, diffDateKeys(start, end) + 1);
+    const dayNumber = Math.max(1, Math.min(totalDays, diffDateKeys(start, dateKey) + 1));
+    const daysLeft = Math.max(0, diffDateKeys(dateKey, end));
+    return {
+      mode,
+      dayNumber,
+      totalDays,
+      daysLeft,
+      label: `Holiday · Day ${dayNumber} of ${totalDays}`,
+    };
+  }
+
+  return {
+    mode,
+    dayNumber: 0,
+    totalDays: 0,
+    daysLeft: 0,
+    label: mode === 'holiday' ? 'Holiday Mode' : 'College Mode',
+  };
 }
 
 export function isValidTimeString(value: string): boolean {
@@ -40,7 +96,7 @@ export function isValidTimeString(value: string): boolean {
   return h >= 0 && h <= 23 && min >= 0 && min <= 59;
 }
 
-export function parseTimeToMinutes(value: string, fallbackMinutes = 420): number {
+export function parseTimeToMinutes(value: string, fallbackMinutes = 450): number {
   const m = TIME_RE.exec(value.trim());
   if (!m) return fallbackMinutes;
   const h = Number(m[1]);
@@ -85,13 +141,18 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-function makeSlot(id: WindowId, startMinutes: number, endMinutes: number): WindowSlot {
+function makeSlot(
+  id: WindowId,
+  startMinutes: number,
+  endMinutes: number,
+  labelOverride?: string,
+): WindowSlot {
   const meta = WINDOW_BY_ID[id];
   const startLabel = formatClock12(startMinutes);
   const endLabel = formatClock12(endMinutes);
   return {
     id,
-    label: meta.label,
+    label: labelOverride ?? meta.label,
     pillLabel: meta.pillLabel,
     startMinutes,
     endMinutes,
@@ -102,44 +163,46 @@ function makeSlot(id: WindowId, startMinutes: number, endMinutes: number): Windo
 }
 
 /**
- * Computes 5 strictly ascending, non-overlapping dynamic window slots
- * anchored to wakeTime, collegeStart, collegeEnd, and sleepTime.
- * Handles post-midnight sleep times cleanly (e.g. "00:30").
+ * Computes 5 strictly ascending, non-overlapping dynamic window slots.
+ * Automatically adjusts midday labels & proportions for Holiday Mode vs College Mode.
  */
-export function computeWindowSlots(schedule: ScheduleSettings): WindowSlot[] {
-  const wake = parseTimeToMinutes(schedule.wakeTime, 7 * 60);
+export function computeWindowSlots(
+  schedule: ScheduleSettings,
+  mode: ScheduleMode = 'college',
+): WindowSlot[] {
+  const wake = parseTimeToMinutes(schedule.wakeTime, 7 * 60 + 30);
   let sleep = parseTimeToMinutes(schedule.sleepTime, 23 * 60 + 30);
-  if (sleep <= wake) {
-    sleep += 1440;
+  if (sleep <= wake) sleep += 1440;
+  if (sleep - wake < 300) sleep = wake + 300;
+
+  let cStart: number;
+  let cEnd: number;
+
+  if (mode === 'holiday') {
+    // Holiday Mode: Morning (~2h), Deep Focus + Midday (until 4:30 PM), Movement, Evening, Night
+    cStart = clamp(wake + 120, wake + 60, sleep - 240);
+    cEnd = clamp(16 * 60 + 30, cStart + 120, sleep - 150);
+  } else {
+    const rawCollegeStart = parseTimeToMinutes(schedule.collegeStart, 9 * 60 + 30);
+    const rawCollegeEnd = parseTimeToMinutes(schedule.collegeEnd, 16 * 60);
+    cStart = rawCollegeStart < wake ? rawCollegeStart + 1440 : rawCollegeStart;
+    cStart = clamp(cStart, wake + 30, sleep - 150);
+    cEnd = rawCollegeEnd <= cStart ? rawCollegeEnd + 1440 : rawCollegeEnd;
+    cEnd = clamp(cEnd, cStart + 30, sleep - 90);
   }
 
-  if (sleep - wake < 300) {
-    sleep = wake + 300;
-  }
-
-  const rawCollegeStart = parseTimeToMinutes(schedule.collegeStart, 9 * 60 + 30);
-  const rawCollegeEnd = parseTimeToMinutes(schedule.collegeEnd, 16 * 60);
-
-  let cStart = rawCollegeStart;
-  if (cStart < wake) cStart += 1440;
-  cStart = clamp(cStart, wake + 30, sleep - 150);
-
-  let cEnd = rawCollegeEnd;
-  if (cEnd <= cStart) cEnd += 1440;
-  cEnd = clamp(cEnd, cStart + 30, sleep - 90);
-
-  const postCollege = sleep - cEnd;
+  const postMid = sleep - cEnd;
   let afternoonEnd: number;
   let nightStart: number;
 
-  if (postCollege <= 150) {
-    const aftDur = Math.max(30, roundTo15(postCollege * 0.34));
-    const nightDur = Math.max(30, roundTo15(postCollege * 0.33));
+  if (postMid <= 150) {
+    const aftDur = Math.max(30, roundTo15(postMid * 0.34));
+    const nightDur = Math.max(30, roundTo15(postMid * 0.33));
     afternoonEnd = cEnd + aftDur;
     nightStart = sleep - nightDur;
   } else {
-    const aftDur = clamp(roundTo15(postCollege * 0.27), 45, 120);
-    const nightDur = clamp(roundTo15(postCollege * 0.2), 60, 120);
+    const aftDur = clamp(roundTo15(postMid * 0.25), 45, 110);
+    const nightDur = clamp(roundTo15(postMid * 0.2), 60, 105);
     afternoonEnd = cEnd + aftDur;
     nightStart = sleep - nightDur;
   }
@@ -152,18 +215,24 @@ export function computeWindowSlots(schedule: ScheduleSettings): WindowSlot[] {
   }
 
   return [
-    makeSlot('morning', wake, cStart),
-    makeSlot('midday', cStart, cEnd),
-    makeSlot('afternoon', cEnd, afternoonEnd),
-    makeSlot('evening', afternoonEnd, nightStart),
-    makeSlot('night', nightStart, sleep),
+    makeSlot('morning', wake, cStart, 'Morning'),
+    makeSlot(
+      'midday',
+      cStart,
+      cEnd,
+      mode === 'holiday' ? 'Deep Focus & Midday' : 'College / Midday',
+    ),
+    makeSlot('afternoon', cEnd, afternoonEnd, 'Movement & Reset'),
+    makeSlot('evening', afternoonEnd, nightStart, 'Evening'),
+    makeSlot('night', nightStart, sleep, 'Night Wind-Down'),
   ];
 }
 
 export function getWindowSlotMap(
   schedule: ScheduleSettings,
+  mode: ScheduleMode = 'college',
 ): Record<WindowId, WindowSlot> {
-  const slots = computeWindowSlots(schedule);
+  const slots = computeWindowSlots(schedule, mode);
   return slots.reduce(
     (acc, slot) => {
       acc[slot.id] = slot;
@@ -182,10 +251,6 @@ function findWindowForMinutes(slots: WindowSlot[], minutes: number): WindowId {
   return minutes < slots[0].startMinutes ? slots[0].id : slots[slots.length - 1].id;
 }
 
-/**
- * Distributes every scheduled habit AND dated task into exact,
- * non-overlapping minute-by-minute clock slots across the entire day.
- */
 export function computeScheduledTimeline(
   habits: Habit[],
   tasks: TaskItem[],
@@ -194,7 +259,8 @@ export function computeScheduledTimeline(
   now: Date,
   shiftMinutes = 0,
 ): ScheduledTimeline {
-  const slots = computeWindowSlots(schedule);
+  const mode = resolveScheduleMode(schedule, dateKey);
+  const slots = computeWindowSlots(schedule, mode);
   const wake = slots[0].startMinutes;
   const sleep = slots[slots.length - 1].endMinutes;
   const todayKey = toLocalDateKey(now);
@@ -203,7 +269,7 @@ export function computeScheduledTimeline(
   const rawNowMin = now.getHours() * 60 + now.getMinutes();
   const evalMin = sleep > 1440 && rawNowMin < wake ? rawNowMin + 1440 : rawNowMin;
 
-  const scheduledHabits = getHabitsForDate(habits, dateKey);
+  const scheduledHabits = getHabitsForDate(habits, dateKey, mode);
   const rawItems: ScheduledItem[] = [];
 
   for (const slot of slots) {
@@ -222,7 +288,7 @@ export function computeScheduledTimeline(
     const gapTotal = Math.max(0, slotSpan - totalRequested);
     const gapBetween =
       winHabits.length > 1
-        ? Math.min(10, Math.floor(gapTotal / winHabits.length / 5) * 5)
+        ? Math.min(15, Math.floor(gapTotal / winHabits.length / 5) * 5)
         : 0;
 
     let cursor = slot.startMinutes;
@@ -246,9 +312,7 @@ export function computeScheduledTimeline(
 
       const appliedShift = shiftMinutes > 0 ? shiftMinutes : 0;
       const finalStart =
-        appliedShift > 0
-          ? Math.min(sleep - dur, start + appliedShift)
-          : start;
+        appliedShift > 0 ? Math.min(sleep - dur, start + appliedShift) : start;
       const finalEnd = Math.min(sleep + 60, finalStart + dur);
 
       rawItems.push({
@@ -278,7 +342,7 @@ export function computeScheduledTimeline(
       if (sleep > 1440 && parsed < wake) parsed += 1440;
       start = parsed;
     } else if (isToday) {
-      start = Math.min(sleep - dur, Math.max(wake, roundTo15(evalMin + 15)));
+      start = Math.min(sleep - dur, Math.max(wake, roundTo15(evalMin + 10)));
     }
     const end = start + dur;
     rawItems.push({
@@ -312,10 +376,6 @@ export function computeScheduledTimeline(
   };
 }
 
-/**
- * Classifies each scheduled item against live clock & logs to populate
- * `nowItem`, `nextItem`, and `overdueItems` (uses explicit loop for strict TS).
- */
 export function resolveScheduledTimeline(
   habits: Habit[],
   tasks: TaskItem[],
@@ -339,18 +399,27 @@ export function resolveScheduledTimeline(
 
   for (let i = 0; i < base.items.length; i++) {
     const item = base.items[i];
+    let startMin = item.startMinutes;
+    let endMin = item.endMinutes;
     let status: ScheduledItemStatus = 'upcoming';
 
     if (item.kind === 'habit' && item.habit) {
-      const logStatus = getEntry(logs, dateKey, item.habit.id).status;
-      if (logStatus === 'done') {
+      const entry = getEntry(logs, dateKey, item.habit.id);
+      if (entry.snoozedUntilMinutes && entry.snoozedUntilMinutes > startMin) {
+        startMin = entry.snoozedUntilMinutes;
+        endMin = startMin + item.durationMinutes;
+      }
+
+      if (entry.status === 'done') {
         status = 'done';
-      } else if (logStatus === 'low') {
+      } else if (entry.status === 'low') {
         status = 'low';
+      } else if (entry.skipped) {
+        status = 'skipped';
       } else if (isToday) {
-        if (evalMin >= item.startMinutes && evalMin < item.endMinutes) {
+        if (evalMin >= startMin && evalMin < endMin) {
           status = 'now';
-        } else if (evalMin >= item.endMinutes) {
+        } else if (evalMin >= endMin) {
           status = 'overdue';
         }
       }
@@ -358,15 +427,23 @@ export function resolveScheduledTimeline(
       if (item.task.done) {
         status = 'done';
       } else if (isToday) {
-        if (evalMin >= item.startMinutes && evalMin < item.endMinutes) {
+        if (evalMin >= startMin && evalMin < endMin) {
           status = 'now';
-        } else if (evalMin >= item.endMinutes) {
+        } else if (evalMin >= endMin) {
           status = 'overdue';
         }
       }
     }
 
-    const updated: ScheduledItem = { ...item, state: status };
+    const updated: ScheduledItem = {
+      ...item,
+      startMinutes: startMin,
+      endMinutes: endMin,
+      startLabel: formatClock12(startMin),
+      endLabel: formatClock12(endMin),
+      rangeLabel: `${formatClock12(startMin)} – ${formatClock12(endMin)}`,
+      state: status,
+    };
     resolved.push(updated);
 
     if (status === 'now' && !nowItem) {
@@ -401,7 +478,9 @@ export function getActiveBlockStatus(
   logs: LogsByDate,
   dateKeyOverride?: string,
 ): ActiveBlockStatus {
-  const slots = computeWindowSlots(schedule);
+  const dateKey = dateKeyOverride ?? toLocalDateKey(now);
+  const mode = resolveScheduleMode(schedule, dateKey);
+  const slots = computeWindowSlots(schedule, mode);
   const wake = slots[0].startMinutes;
   const sleep = slots[slots.length - 1].endMinutes;
   const awakeSpan = Math.max(1, sleep - wake);
@@ -439,20 +518,16 @@ export function getActiveBlockStatus(
   if (isPreWake) {
     remainingMinutes = wake - evalMin;
     remainingLabel = `Starts in ${formatDurationShort(remainingMinutes)}`;
-    nextLabel = `Next: ${slots[0].pillLabel.charAt(0)}${slots[0].pillLabel.slice(1).toLowerCase()} · ${slots[0].startLabel}`;
+    nextLabel = `Next: Morning · ${slots[0].startLabel}`;
   } else if (isPastSleep) {
     const untilWake = (wake + 1440 - evalMin) % 1440 || 1440;
     remainingMinutes = untilWake;
-    remainingLabel = `Sleep · ${formatDurationShort(untilWake)} to wake`;
+    remainingLabel = `Rest · ${formatDurationShort(untilWake)} to wake`;
     nextLabel = `Next: Morning · ${slots[0].startLabel}`;
   } else {
     remainingMinutes = Math.max(0, activeSlot.endMinutes - evalMin);
     remainingLabel = `${formatDurationShort(remainingMinutes)} left`;
-    const nextName =
-      nextSlot.id === 'midday'
-        ? 'College'
-        : nextSlot.pillLabel.charAt(0) + nextSlot.pillLabel.slice(1).toLowerCase();
-    nextLabel = `Next: ${nextName} · ${nextSlot.startLabel}`;
+    nextLabel = `Next: ${nextSlot.label} · ${nextSlot.startLabel}`;
   }
 
   const dayProgress = isPreWake
@@ -461,8 +536,7 @@ export function getActiveBlockStatus(
       ? 1
       : clamp((evalMin - wake) / awakeSpan, 0, 1);
 
-  const dateKey = dateKeyOverride ?? toLocalDateKey(now);
-  const scheduledToday = getHabitsForDate(habits, dateKey);
+  const scheduledToday = getHabitsForDate(habits, dateKey, mode);
   const missedWindows: MissedWindowInfo[] = [];
 
   for (const slot of slots) {
@@ -472,7 +546,8 @@ export function getActiveBlockStatus(
           (h) =>
             h.window === slot.id &&
             !h.optional &&
-            getEntry(logs, dateKey, h.id).status === 'none',
+            getEntry(logs, dateKey, h.id).status === 'none' &&
+            !getEntry(logs, dateKey, h.id).skipped,
         )
         .map((h) => h.id);
 
@@ -534,6 +609,18 @@ export function sanitizeSchedule(raw: unknown): ScheduleSettings {
     typeof obj.notificationsEnabled === 'boolean'
       ? obj.notificationsEnabled
       : DEFAULT_SCHEDULE.notificationsEnabled;
+  const modePref =
+    obj.modePref === 'auto' || obj.modePref === 'holiday' || obj.modePref === 'college'
+      ? obj.modePref
+      : 'auto';
+  const holidayStart =
+    typeof obj.holidayStart === 'string' && isValidDateKey(obj.holidayStart)
+      ? obj.holidayStart
+      : DEFAULT_HOLIDAY_START;
+  const holidayEnd =
+    typeof obj.holidayEnd === 'string' && isValidDateKey(obj.holidayEnd)
+      ? obj.holidayEnd
+      : DEFAULT_HOLIDAY_END;
 
   return {
     wakeTime,
@@ -541,5 +628,8 @@ export function sanitizeSchedule(raw: unknown): ScheduleSettings {
     collegeEnd,
     sleepTime,
     notificationsEnabled,
+    modePref,
+    holidayStart,
+    holidayEnd,
   };
 }

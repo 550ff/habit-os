@@ -13,13 +13,18 @@ export type HapticStyle = 'light' | 'medium' | 'success';
 
 export type TaskPriority = 'high' | 'normal' | 'low';
 
+export type ScheduleMode = 'holiday' | 'college';
+
+export type ScheduleModePref = 'auto' | ScheduleMode;
+
 export type ScheduledItemStatus =
   | 'now'
   | 'next'
   | 'overdue'
   | 'upcoming'
   | 'done'
-  | 'low';
+  | 'low'
+  | 'skipped';
 
 export type HabitIconId =
   | 'droplet'
@@ -65,15 +70,16 @@ export interface Habit {
   window: WindowId;
   /** Weekdays 0=Sun .. 6=Sat */
   cadence: number[];
+  /** Optional mode restriction (omitted = active in both holiday & college) */
+  modes?: ScheduleMode[];
+  /** Flexible habits roll forward silently when missed instead of expiring */
+  flexible?: boolean;
   normalTarget: string;
   lowEnergyTarget: string;
   shortHint?: string;
   icon?: HabitIconId;
-  /** Estimated duration in minutes used by auto-scheduler */
   durationMinutes?: number;
-  /** Optional preferred start time anchor inside its window ("HH:MM") */
   scheduledTime?: string;
-  /** Accurate ordered micro-steps for this habit */
   steps?: HabitStep[];
   timerMinutes?: number;
   targetCount?: number;
@@ -88,6 +94,9 @@ export interface HabitLogEntry {
   count?: number;
   focusMinutes?: number;
   completedStepIds?: string[];
+  skipped?: boolean;
+  /** Minutes from 00:00 until which this item is quietly snoozed today */
+  snoozedUntilMinutes?: number;
   updatedAt?: string;
 }
 
@@ -120,6 +129,9 @@ export interface ScheduleSettings {
   collegeEnd: string;
   sleepTime: string;
   notificationsEnabled: boolean;
+  modePref?: ScheduleModePref;
+  holidayStart?: string; // YYYY-MM-DD
+  holidayEnd?: string; // YYYY-MM-DD
 }
 
 export interface HabitStoreState {
@@ -142,7 +154,6 @@ export interface WindowSlot {
   id: WindowId;
   label: string;
   pillLabel: string;
-  /** Minutes from 00:00 (may exceed 1440 for post-midnight sleep times) */
   startMinutes: number;
   endMinutes: number;
   rangeLabel: string;
@@ -152,7 +163,7 @@ export interface WindowSlot {
 
 export interface ScheduledItem {
   kind: 'habit' | 'task';
-  key: string; // "habit:<id>" or "task:<id>"
+  key: string;
   windowId: WindowId;
   startMinutes: number;
   endMinutes: number;
@@ -161,6 +172,7 @@ export interface ScheduledItem {
   endLabel: string;
   rangeLabel: string;
   state: ScheduledItemStatus;
+  rolledOver?: boolean;
   habit?: Habit;
   task?: TaskItem;
 }
@@ -172,6 +184,43 @@ export interface ScheduledTimeline {
   nextItem: ScheduledItem | null;
   overdueItems: ScheduledItem[];
   shiftMinutes: number;
+}
+
+export interface HolidayCountdownInfo {
+  mode: ScheduleMode;
+  dayNumber: number;
+  totalDays: number;
+  daysLeft: number;
+  label: string;
+}
+
+export interface TomorrowBrief {
+  dateKey: string;
+  friendlyDate: string;
+  mode: ScheduleMode;
+  wakeLabel: string;
+  firstHabitTitle: string | null;
+  specialTags: string[];
+  scheduledHabitsCount: number;
+  scheduledTasksCount: number;
+}
+
+export interface LiveFocusState {
+  mode: ScheduleMode;
+  holidayInfo: HolidayCountdownInfo;
+  greeting: string;
+  stage: 'active' | 'up_next' | 'day_complete';
+  primaryItem: ScheduledItem | null;
+  nextItem: ScheduledItem | null;
+  minutesUntilNext: number;
+  minutesRemaining: number;
+  /** Earlier unlogged items quietly tucked away (not shown on main screen) */
+  quietEarlierItems: ScheduledItem[];
+  completedItems: ScheduledItem[];
+  allTodayItems: ScheduledItem[];
+  /** True during night wind-down (>= 9:00 PM) or when only night items remain */
+  showNightSummary: boolean;
+  tomorrowBrief: TomorrowBrief;
 }
 
 export interface MissedWindowInfo {
@@ -191,7 +240,6 @@ export interface ActiveBlockStatus {
   remainingMinutes: number;
   remainingLabel: string;
   nextLabel: string;
-  /** 0..1 linear progress through the awake day [wake, sleep] */
   dayProgress: number;
   missedWindows: MissedWindowInfo[];
   totalMissedPendingCount: number;
@@ -217,9 +265,7 @@ export interface HeatmapCell {
 }
 
 export interface AlignedHeatmapCell extends HeatmapCell {
-  /** 0 = Mon .. 6 = Sun */
   rowIndex: number;
-  /** 0 .. 11 */
   colIndex: number;
   isFuture: boolean;
 }

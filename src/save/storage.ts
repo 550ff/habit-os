@@ -16,6 +16,7 @@ import type {
   HabitStep,
   HabitStoreState,
   LogsByDate,
+  ScheduleMode,
   TaskItem,
   TaskPriority,
   TaskSubtask,
@@ -60,6 +61,7 @@ const VALID_ICONS = new Set<HabitIconId>([
   'list',
 ]);
 
+const VALID_MODES = new Set<ScheduleMode>(['holiday', 'college']);
 const VALID_PRIORITIES = new Set<TaskPriority>(['high', 'normal', 'low']);
 const VALID_STATUSES = new Set<CompletionStatus>(['none', 'low', 'done']);
 
@@ -94,6 +96,14 @@ function sanitizeWeekdays(value: unknown): number[] | null {
     }
   }
   return days.size > 0 ? [...days].sort((a, b) => a - b) : null;
+}
+
+function sanitizeModes(value: unknown): ScheduleMode[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.filter(
+    (m): m is ScheduleMode => typeof m === 'string' && VALID_MODES.has(m as ScheduleMode),
+  );
+  return out.length > 0 ? [...new Set(out)] : undefined;
 }
 
 function sanitizeBadges(value: unknown): HabitBadgeRule[] | undefined {
@@ -132,9 +142,7 @@ function sanitizeSteps(value: unknown): HabitStep[] | undefined {
       step.durationMin = Math.min(240, Math.round(item.durationMin));
     }
     const weekdays = sanitizeWeekdays(item.weekdays);
-    if (weekdays) {
-      step.weekdays = weekdays;
-    }
+    if (weekdays) step.weekdays = weekdays;
     steps.push(step);
   }
   return steps.length > 0 ? steps : undefined;
@@ -175,6 +183,13 @@ function sanitizeHabit(raw: unknown, enrichMissingDefaults: boolean): Habit | nu
     normalTarget,
     lowEnergyTarget,
   };
+
+  const modes = sanitizeModes(raw.modes);
+  if (modes) habit.modes = modes;
+  else if (seed?.modes) habit.modes = [...seed.modes];
+
+  if (raw.flexible === true) habit.flexible = true;
+  else if (seed?.flexible) habit.flexible = true;
 
   if (typeof raw.shortHint === 'string' && raw.shortHint.trim()) {
     habit.shortHint = raw.shortHint.trim().slice(0, 48);
@@ -279,15 +294,23 @@ function sanitizeLogs(rawLogs: unknown): LogsByDate | null {
         const ids = entryRaw.completedStepIds.filter(
           (id): id is string => typeof id === 'string' && id.trim().length > 0,
         );
-        if (ids.length > 0) {
-          entry.completedStepIds = [...new Set(ids)];
-        }
+        if (ids.length > 0) entry.completedStepIds = [...new Set(ids)];
+      }
+      if (entryRaw.skipped === true) entry.skipped = true;
+      if (
+        typeof entryRaw.snoozedUntilMinutes === 'number' &&
+        Number.isFinite(entryRaw.snoozedUntilMinutes) &&
+        entryRaw.snoozedUntilMinutes > 0
+      ) {
+        entry.snoozedUntilMinutes = Math.round(entryRaw.snoozedUntilMinutes);
       }
       if (typeof entryRaw.updatedAt === 'string' && entryRaw.updatedAt.trim()) {
         entry.updatedAt = entryRaw.updatedAt;
       }
       if (
         entry.status !== 'none' ||
+        entry.skipped === true ||
+        (entry.snoozedUntilMinutes !== undefined && entry.snoozedUntilMinutes > 0) ||
         (entry.count !== undefined && entry.count > 0) ||
         (entry.focusMinutes !== undefined && entry.focusMinutes > 0) ||
         (entry.completedStepIds && entry.completedStepIds.length > 0)
@@ -296,9 +319,7 @@ function sanitizeLogs(rawLogs: unknown): LogsByDate | null {
       }
     }
 
-    if (Object.keys(cleanDay).length > 0) {
-      cleanLogs[dateKey] = cleanDay;
-    }
+    if (Object.keys(cleanDay).length > 0) cleanLogs[dateKey] = cleanDay;
   }
 
   return cleanLogs;
@@ -383,10 +404,6 @@ export type ValidationResult =
   | { ok: true; state: HabitStoreState; migratedFrom?: number }
   | { ok: false; error: string };
 
-/**
- * Validates v3 payloads directly and cleanly migrates legacy v1/v2 backups
- * while preserving every habit, custom edit, and completion log.
- */
 export function validateAndNormalizeState(raw: unknown): ValidationResult {
   if (!isPlainObject(raw)) {
     return { ok: false, error: 'Backup must be a JSON object.' };

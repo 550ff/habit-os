@@ -7,18 +7,19 @@ import type {
   HabitStep,
   HeatmapCell,
   LogsByDate,
+  ScheduleMode,
   WeekStripDay,
   WindowId,
   WindowMeta,
 } from '../types';
 
 export const WINDOWS: WindowMeta[] = [
-  { id: 'morning', label: 'Morning', pillLabel: 'MORNING', timeHint: '7–9:30 AM' },
+  { id: 'morning', label: 'Morning', pillLabel: 'MORNING', timeHint: '7–10 AM' },
   {
     id: 'midday',
-    label: 'Mid-Day / College',
-    pillLabel: 'COLLEGE',
-    timeHint: '9:30 AM–4 PM',
+    label: 'Mid-Day Focus',
+    pillLabel: 'MIDDAY',
+    timeHint: '10 AM–4 PM',
   },
   {
     id: 'afternoon',
@@ -61,7 +62,6 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** Local YYYY-MM-DD key (avoids UTC toISOString off-by-one bugs). */
 export function toLocalDateKey(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
@@ -81,7 +81,6 @@ export function isValidDateKey(key: string): boolean {
   );
 }
 
-/** Parse YYYY-MM-DD at local noon to stay immune to DST midnight shifts. */
 export function parseLocalDateKey(dateKey: string): Date {
   const match = DATE_KEY_RE.exec(dateKey);
   if (!match) {
@@ -96,7 +95,12 @@ export function shiftDateKey(dateKey: string, deltaDays: number): string {
   return toLocalDateKey(d);
 }
 
-/** Returns 0 (Sun) .. 6 (Sat) in local calendar time. */
+export function diffDateKeys(startKey: string, endKey: string): number {
+  const a = parseLocalDateKey(startKey).getTime();
+  const b = parseLocalDateKey(endKey).getTime();
+  return Math.round((b - a) / 86_400_000);
+}
+
 export function getWeekdayFromDateKey(dateKey: string): number {
   return parseLocalDateKey(dateKey).getDay();
 }
@@ -107,13 +111,11 @@ export function getMonthShortLabel(dateKey: string): string {
   return name.charAt(0) + name.slice(1).toLowerCase();
 }
 
-/** Formats YYYY-MM-DD as e.g. "FRI, JAN 1". */
 export function formatDisplayDate(dateKey: string): string {
   const d = parseLocalDateKey(dateKey);
   return `${WEEKDAY_SHORT[d.getDay()]}, ${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
 }
 
-/** Formats YYYY-MM-DD as e.g. "Friday, Jan 1" for large iOS kickers. */
 export function formatFriendlyDate(dateKey: string): string {
   const d = parseLocalDateKey(dateKey);
   const fullDays = [
@@ -129,17 +131,15 @@ export function formatFriendlyDate(dateKey: string): string {
   return `${fullDays[d.getDay()]}, ${month} ${d.getDate()}`;
 }
 
-/** Maps a local hour (0..23) to the active time-of-day window. */
 export function getCurrentWindow(hour: number): WindowId {
   const h = ((Math.floor(hour) % 24) + 24) % 24;
-  if (h >= 5 && h < 11) return 'morning';
-  if (h >= 11 && h < 16) return 'midday';
+  if (h >= 5 && h < 10) return 'morning';
+  if (h >= 10 && h < 16) return 'midday';
   if (h >= 16 && h < 18) return 'afternoon';
   if (h >= 18 && h < 22) return 'evening';
   return 'night';
 }
 
-/** Floats the active window to the top, keeping the rest in natural day order. */
 export function getOrderedWindows(activeWindow: WindowId): WindowMeta[] {
   const active = WINDOW_BY_ID[activeWindow];
   return [active, ...WINDOWS.filter((w) => w.id !== activeWindow)];
@@ -149,16 +149,34 @@ export function isHabitEnabled(habit: Habit): boolean {
   return habit.enabled !== false;
 }
 
-export function isHabitScheduledOnDate(habit: Habit, dateKey: string): boolean {
+export function isHabitActiveInMode(habit: Habit, mode?: ScheduleMode): boolean {
+  if (!mode || !habit.modes || habit.modes.length === 0) return true;
+  return habit.modes.includes(mode);
+}
+
+export function isHabitScheduledOnDate(
+  habit: Habit,
+  dateKey: string,
+  mode?: ScheduleMode,
+): boolean {
   if (!isHabitEnabled(habit)) return false;
+  if (!isHabitActiveInMode(habit, mode)) return false;
   const weekday = getWeekdayFromDateKey(dateKey);
   return habit.cadence.includes(weekday);
 }
 
-/** Filters active habits to those scheduled on the given local YYYY-MM-DD date. */
-export function getHabitsForDate(habits: Habit[], dateKey: string): Habit[] {
+export function getHabitsForDate(
+  habits: Habit[],
+  dateKey: string,
+  mode?: ScheduleMode,
+): Habit[] {
   const weekday = getWeekdayFromDateKey(dateKey);
-  return habits.filter((h) => isHabitEnabled(h) && h.cadence.includes(weekday));
+  return habits.filter(
+    (h) =>
+      isHabitEnabled(h) &&
+      isHabitActiveInMode(h, mode) &&
+      h.cadence.includes(weekday),
+  );
 }
 
 export function getContextualBadges(habit: Habit, dateKey: string): string[] {
@@ -169,7 +187,6 @@ export function getContextualBadges(habit: Habit, dateKey: string): string[] {
     .map((rule) => rule.label);
 }
 
-/** Returns only the ordered micro-steps that apply on the given date's weekday. */
 export function getStepsForDate(habit: Habit, dateKey: string): HabitStep[] {
   if (!habit.steps || habit.steps.length === 0) return [];
   const weekday = getWeekdayFromDateKey(dateKey);
@@ -186,21 +203,20 @@ export function resolveHabitIcon(habit: Habit): HabitIconId {
   if (id.includes('hydrat') || title.includes('hydrat')) return 'bottle';
   if (id.includes('bed') || title.includes('bed')) return 'bed';
   if (id.includes('brush') || title.includes('brush')) return 'brush';
-  if (id.includes('oat') || title.includes('breakfast') || title.includes('meal')) return 'bowl';
+  if (id.includes('oat') || title.includes('breakfast')) return 'bowl';
   if (id.includes('lunch') || id.includes('dinner')) return 'utensils';
   if (id.includes('walk') || title.includes('walk')) return 'walk';
-  if (id.includes('note') || title.includes('lecture')) return 'note';
-  if (id.includes('break') || title.includes('posture')) return 'sun';
-  if (id.includes('prep') || id.includes('plan')) return 'list';
+  if (id.includes('note') || title.includes('class')) return 'note';
+  if (id.includes('build') || id.includes('plan')) return 'list';
   if (id.includes('groom') || id.includes('skin') || title.includes('skin')) return 'sparkle';
   if (id.includes('college') || title.includes('reset')) return 'home';
-  if (id.includes('workout') || title.includes('gym') || title.includes('train')) return 'dumbbell';
-  if (id.includes('fuel') || title.includes('peanut') || title.includes('protein')) return 'peanut';
-  if (id.includes('study') || title.includes('read') || title.includes('exam')) return 'book';
-  if (id.includes('market') || title.includes('chart') || title.includes('trade')) return 'chart';
-  if (id.includes('gam') || title.includes('chill') || title.includes('squad')) return 'gamepad';
-  if (id.includes('pillow') || title.includes('phone') || title.includes('screen')) return 'shield';
-  if (id.includes('sleep') || title.includes('night') || title.includes('rest')) return 'moon';
+  if (id.includes('workout') || title.includes('gym')) return 'dumbbell';
+  if (id.includes('fuel') || title.includes('peanut')) return 'peanut';
+  if (id.includes('study') || title.includes('study')) return 'book';
+  if (id.includes('market') || title.includes('chart')) return 'chart';
+  if (id.includes('gam') || title.includes('chill')) return 'gamepad';
+  if (id.includes('pillow') || title.includes('phone')) return 'shield';
+  if (id.includes('sleep') || title.includes('sleep')) return 'moon';
   if (habit.timerMinutes) return 'clock';
   return 'flame';
 }
@@ -306,11 +322,66 @@ export function setEntryStatus(
   return nextLogs;
 }
 
-/**
- * Toggles a single step inside a habit for a given day.
- * Completing every active step for that weekday automatically marks the habit `'done'`.
- * Partial steps keep the habit in `'low'` (streak-safe progress) or `'none'` if cleared.
- */
+/** Quietly marks a habit skipped for today (clears it from active focus without clutter). */
+export function setEntrySkipped(
+  logs: LogsByDate,
+  dateKey: string,
+  habitId: string,
+  skipped: boolean,
+  nowIso?: string,
+): LogsByDate {
+  const prevDay = logs[dateKey] ?? {};
+  const prevEntry = prevDay[habitId];
+  const nextDay = { ...prevDay };
+
+  if (!skipped) {
+    if (!prevEntry) return logs;
+    const { skipped: _unused, ...rest } = prevEntry;
+    void _unused;
+    if (rest.status === 'none' && !rest.count && !rest.focusMinutes) {
+      delete nextDay[habitId];
+    } else {
+      nextDay[habitId] = rest;
+    }
+  } else {
+    nextDay[habitId] = {
+      status: 'none',
+      ...(prevEntry?.focusMinutes ? { focusMinutes: prevEntry.focusMinutes } : {}),
+      skipped: true,
+      ...(nowIso ? { updatedAt: nowIso } : {}),
+    };
+  }
+
+  const nextLogs = { ...logs };
+  if (Object.keys(nextDay).length === 0) delete nextLogs[dateKey];
+  else nextLogs[dateKey] = nextDay;
+  return nextLogs;
+}
+
+/** Quietly snoozes a habit until `untilMinutes` (minutes from 00:00) so it disappears until then. */
+export function setEntrySnoozed(
+  logs: LogsByDate,
+  dateKey: string,
+  habitId: string,
+  untilMinutes: number,
+  nowIso?: string,
+): LogsByDate {
+  const prevDay = logs[dateKey] ?? {};
+  const prevEntry = prevDay[habitId] ?? { status: 'none' as CompletionStatus };
+  return {
+    ...logs,
+    [dateKey]: {
+      ...prevDay,
+      [habitId]: {
+        ...prevEntry,
+        skipped: undefined,
+        snoozedUntilMinutes: Math.max(0, Math.round(untilMinutes)),
+        ...(nowIso ? { updatedAt: nowIso } : {}),
+      },
+    },
+  };
+}
+
 export function toggleHabitStep(
   logs: LogsByDate,
   dateKey: string,
@@ -338,7 +409,7 @@ export function toggleHabitStep(
   if (activeSteps.length > 0 && nextStepIds.length >= activeSteps.length) {
     nextStatus = 'done';
   } else if (nextStepIds.length > 0) {
-    nextStatus = prevEntry?.status === 'done' ? 'low' : 'low';
+    nextStatus = 'low';
   }
 
   let nextCount = prevEntry?.count;
@@ -367,15 +438,11 @@ export function toggleHabitStep(
   }
 
   const nextLogs = { ...logs };
-  if (Object.keys(nextDay).length === 0) {
-    delete nextLogs[dateKey];
-  } else {
-    nextLogs[dateKey] = nextDay;
-  }
+  if (Object.keys(nextDay).length === 0) delete nextLogs[dateKey];
+  else nextLogs[dateKey] = nextDay;
   return nextLogs;
 }
 
-/** Logs focus session minutes against a habit and optionally updates status. */
 export function addFocusMinutes(
   logs: LogsByDate,
   dateKey: string,
@@ -470,11 +537,8 @@ export function incrementHabitCount(
   }
 
   const nextLogs = { ...logs };
-  if (Object.keys(nextDay).length === 0) {
-    delete nextLogs[dateKey];
-  } else {
-    nextLogs[dateKey] = nextDay;
-  }
+  if (Object.keys(nextDay).length === 0) delete nextLogs[dateKey];
+  else nextLogs[dateKey] = nextDay;
   return nextLogs;
 }
 
@@ -496,10 +560,6 @@ export function cycleHabitCount(
   return incrementHabitCount(logs, dateKey, habit, 1, nowIso);
 }
 
-/**
- * Reorders a habit up (-1) or down (+1) within its own time window while
- * preserving the relative order of all other windows.
- */
 export function moveHabitWithinWindow(
   habits: Habit[],
   habitId: string,
@@ -530,8 +590,9 @@ export function getDayCompletionStats(
   habits: Habit[],
   logs: LogsByDate,
   dateKey: string,
+  mode?: ScheduleMode,
 ): DayCompletionStats {
-  const scheduled = getHabitsForDate(habits, dateKey);
+  const scheduled = getHabitsForDate(habits, dateKey, mode);
   if (scheduled.length === 0) {
     return {
       scheduledCount: 0,
@@ -580,6 +641,7 @@ export function getWeekStripDays(
   anchorDateKey: string,
   selectedDateKey: string,
   todayKey: string,
+  mode?: ScheduleMode,
 ): WeekStripDay[] {
   const monIndex = (getWeekdayFromDateKey(anchorDateKey) + 6) % 7;
   const mondayKey = shiftDateKey(anchorDateKey, -monIndex);
@@ -588,7 +650,7 @@ export function getWeekStripDays(
   for (let i = 0; i < 7; i++) {
     const dateKey = shiftDateKey(mondayKey, i);
     const d = parseLocalDateKey(dateKey);
-    const stats = getDayCompletionStats(habits, logs, dateKey);
+    const stats = getDayCompletionStats(habits, logs, dateKey, mode);
     items.push({
       dateKey,
       shortLabel: WEEKDAY_SINGLE[d.getDay()],
@@ -608,8 +670,9 @@ export function isDayStreakKept(
   habits: Habit[],
   logs: LogsByDate,
   dateKey: string,
+  mode?: ScheduleMode,
 ): boolean | null {
-  const scheduled = getHabitsForDate(habits, dateKey);
+  const scheduled = getHabitsForDate(habits, dateKey, mode);
   const required = scheduled.filter((h) => !h.optional);
   if (required.length === 0) return null;
 
