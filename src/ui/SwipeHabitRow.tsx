@@ -1,10 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { resolveHabitIcon } from '../logic/habits';
-import { formatClock12, parseTimeToMinutes } from '../logic/schedule';
+import { getStepsForDate, resolveHabitIcon } from '../logic/habits';
 import { triggerHaptic } from '../native/bridge';
-import type { CompletionStatus, Habit, HabitLogEntry } from '../types';
+import type {
+  CompletionStatus,
+  Habit,
+  HabitLogEntry,
+  ScheduledItemStatus,
+} from '../types';
 import {
   CheckIcon,
+  ChevronDownIcon,
   EditIcon,
   HabitGlyph,
   LowBoltIcon,
@@ -14,32 +19,44 @@ import {
 interface SwipeHabitRowProps {
   habit: Habit;
   entry: HabitLogEntry;
+  dateKey: string;
   streak: number;
   badges: string[];
+  timeLabel?: string;
+  durationMinutes?: number;
+  scheduleState?: ScheduledItemStatus;
   isFocusActive: boolean;
+  defaultExpanded?: boolean;
   onSetStatus: (habit: Habit, status: CompletionStatus) => void;
+  onToggleStep: (habit: Habit, stepId: string) => void;
   onCycleCount: (habit: Habit) => void;
   onOpenTimer: (habit: Habit) => void;
   onEditHabit: (habit: Habit) => void;
 }
 
-const SWIPE_THRESHOLD = 66;
-const MAX_DRAG = 96;
+const SWIPE_THRESHOLD = 68;
+const MAX_DRAG = 104;
 
 export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
   habit,
   entry,
+  dateKey,
   streak,
   badges,
+  timeLabel,
+  durationMinutes,
+  scheduleState,
   isFocusActive,
+  defaultExpanded = false,
   onSetStatus,
+  onToggleStep,
   onCycleCount,
   onOpenTimer,
   onEditHabit,
 }) => {
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [bouncing, setBouncing] = useState(false);
 
   const startXRef = useRef(0);
@@ -50,6 +67,10 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
   const isDone = entry.status === 'done';
   const isLow = entry.status === 'low';
   const iconId = resolveHabitIcon(habit);
+  const activeSteps = getStepsForDate(habit, dateKey);
+  const doneStepSet = new Set(entry.completedStepIds ?? []);
+  const doneStepCount = activeSteps.filter((s) => doneStepSet.has(s.id)).length;
+
   const targetCount = habit.targetCount;
   const countVal =
     targetCount !== undefined
@@ -58,7 +79,7 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
 
   const pulse = () => {
     setBouncing(true);
-    window.setTimeout(() => setBouncing(false), 240);
+    window.setTimeout(() => setBouncing(false), 260);
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -78,7 +99,7 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
 
     if (lockAxisRef.current === 'none') {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
         lockAxisRef.current = 'x';
         setIsDragging(true);
       } else {
@@ -89,8 +110,7 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
 
     if (lockAxisRef.current === 'x') {
       didSwipeRef.current = true;
-      const clamped = Math.max(-MAX_DRAG, Math.min(MAX_DRAG, dx));
-      setDragX(clamped);
+      setDragX(Math.max(-MAX_DRAG, Math.min(MAX_DRAG, dx)));
     }
   };
 
@@ -127,23 +147,31 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
     setExpanded((prev) => !prev);
   };
 
-  const subLine = isLow
-    ? habit.lowEnergyTarget
-    : habit.shortHint ?? habit.normalTarget;
-
-  const revealSide = dragX > 6 ? 'done' : dragX < -6 ? 'low' : 'none';
+  const revealSide = dragX > 8 ? 'done' : dragX < -8 ? 'low' : 'none';
   const revealReady = Math.abs(dragX) >= SWIPE_THRESHOLD;
 
+  const stateChip =
+    scheduleState === 'now'
+      ? { label: 'NOW', solid: true }
+      : scheduleState === 'next'
+        ? { label: 'NEXT', solid: false }
+        : scheduleState === 'overdue'
+          ? { label: 'LATE', solid: false }
+          : null;
+
   return (
-    <div className={`swipe-row-shell${isDone ? ' is-done' : ''}${isLow ? ' is-low' : ''}`}>
-      {/* Background swipe actions */}
+    <div
+      className={`swipe-row-shell${isDone ? ' is-done' : ''}${isLow ? ' is-low' : ''}${
+        scheduleState === 'now' ? ' is-now-row' : ''
+      }`}
+    >
       <div
         className={`swipe-reveal swipe-reveal-left${revealSide === 'done' ? ' is-visible' : ''}${
           revealSide === 'done' && revealReady ? ' is-ready' : ''
         }`}
         aria-hidden="true"
       >
-        <CheckIcon size={17} />
+        <CheckIcon size={20} />
         <span>DONE</span>
       </div>
       <div
@@ -153,10 +181,9 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
         aria-hidden="true"
       >
         <span>{isLow ? 'CLEAR' : 'LOW'}</span>
-        <LowBoltIcon size={14} />
+        <LowBoltIcon size={17} />
       </div>
 
-      {/* Foreground interactive row */}
       <div
         className={`swipe-row-card${isDragging ? ' is-dragging' : ''}${
           bouncing ? ' is-bouncing' : ''
@@ -179,40 +206,67 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
                 isLow ? ' is-low' : ''
               }`}
             >
-              {isDone && <CheckIcon size={14} />}
-              {isLow && <LowBoltIcon size={11} />}
+              {isDone && <CheckIcon size={16} />}
+              {isLow && <LowBoltIcon size={13} />}
             </span>
           </button>
 
           <div className={`habit-icon-badge${isDone ? ' is-done' : ''}`}>
-            <HabitGlyph icon={iconId} size={16} />
+            <HabitGlyph icon={iconId} size={19} />
           </div>
 
           <div className="ios-habit-copy">
             <div className="ios-habit-title-row">
               <span className="ios-habit-title">{habit.title}</span>
+              {stateChip && (
+                <span className={`micro-badge${stateChip.solid ? ' is-solid' : ''}`}>
+                  {stateChip.label}
+                </span>
+              )}
               {badges.map((badge) => (
                 <span key={badge} className="micro-badge is-solid">
                   {badge}
                 </span>
               ))}
-              {habit.optional && (
-                <span className="micro-badge">OPT</span>
-              )}
-              {isLow && <span className="micro-badge">LOW</span>}
+              {habit.optional && <span className="micro-badge">OPT</span>}
             </div>
+
             <div className="ios-habit-sub">
-              <span>{subLine}</span>
-              {habit.reminderTime && (
-                <span className="mono">
-                  {' · '}
-                  {formatClock12(parseTimeToMinutes(habit.reminderTime))}
+              {timeLabel && (
+                <span className="mono time-strong">
+                  {timeLabel}
+                  {durationMinutes ? ` · ${durationMinutes}m` : ''}
                 </span>
               )}
-              {entry.focusMinutes && entry.focusMinutes > 0 && (
-                <span className="mono">{` · ${entry.focusMinutes}m focused`}</span>
-              )}
+              {timeLabel && ' · '}
+              <span>
+                {isLow
+                  ? habit.lowEnergyTarget
+                  : habit.shortHint ?? habit.normalTarget}
+              </span>
             </div>
+
+            {/* Step progress bar preview right under row */}
+            {activeSteps.length > 0 && !isDone && (
+              <div className="row-step-meta">
+                <div className="mini-progress-track is-inline" aria-hidden="true">
+                  <div
+                    className="mini-progress-fill"
+                    style={{
+                      transform: `scaleX(${doneStepCount / activeSteps.length})`,
+                    }}
+                  />
+                </div>
+                <span className="mono step-count-label">
+                  {doneStepCount}/{activeSteps.length} steps
+                </span>
+                {entry.focusMinutes && entry.focusMinutes > 0 && (
+                  <span className="mono step-count-label">
+                    · {entry.focusMinutes}m
+                  </span>
+                )}
+              </div>
+            )}
 
             {targetCount !== undefined && countVal !== undefined && (
               <div
@@ -261,84 +315,125 @@ export const SwipeHabitRow: React.FC<SwipeHabitRowProps> = ({
                 }}
                 aria-label={`Start ${habit.timerMinutes}m timer for ${habit.title}`}
               >
-                <PlayIcon size={10} />
+                <PlayIcon size={11} />
                 <span className="mono">
                   {isFocusActive ? 'LIVE' : `${habit.timerMinutes}m`}
                 </span>
               </button>
-            ) : streak > 0 ? (
-              <span className="streak-pill mono">{streak}d</span>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                className="expand-chevron-btn"
+                onClick={handleBodyClick}
+                aria-label={expanded ? 'Collapse steps' : 'Expand steps'}
+              >
+                {streak > 0 && <span className="streak-pill mono">{streak}d</span>}
+                <ChevronDownIcon
+                  size={17}
+                  className={`chevron-icon${expanded ? ' is-open' : ''}`}
+                />
+              </button>
+            )}
           </div>
         </div>
 
-        {expanded && (
-          <div className="ios-habit-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="drawer-targets">
-              <div className="drawer-target-line">
-                <span className="drawer-tag">FULL</span>
-                <span>{habit.normalTarget}</span>
-              </div>
-              <div className="drawer-target-line">
-                <span className="drawer-tag">LOW</span>
-                <span>{habit.lowEnergyTarget}</span>
-              </div>
-            </div>
+        {/* Smooth CSS Grid Accordion Step Drawer */}
+        <div className={`accordion-wrap${expanded ? ' is-open' : ''}`}>
+          <div className="accordion-inner">
+            <div className="ios-habit-drawer" onClick={(e) => e.stopPropagation()}>
+              {activeSteps.length > 0 ? (
+                <div className="step-checklist">
+                  {activeSteps.map((step, idx) => {
+                    const checked = isDone || doneStepSet.has(step.id);
+                    return (
+                      <button
+                        key={step.id}
+                        type="button"
+                        className={`step-check-row${checked ? ' is-checked' : ''}`}
+                        onClick={() => {
+                          triggerHaptic(checked ? 'light' : 'success');
+                          onToggleStep(habit, step.id);
+                        }}
+                      >
+                        <span className={`step-box${checked ? ' is-checked' : ''}`}>
+                          {checked ? (
+                            <CheckIcon size={13} />
+                          ) : (
+                            <span className="mono">{idx + 1}</span>
+                          )}
+                        </span>
+                        <span className="step-label">{step.label}</span>
+                        {step.durationMin && (
+                          <span className="step-dur mono">{step.durationMin}m</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="drawer-targets">
+                  <div className="drawer-target-line">
+                    <span className="drawer-tag">FULL</span>
+                    <span>{habit.normalTarget}</span>
+                  </div>
+                  <div className="drawer-target-line">
+                    <span className="drawer-tag">LOW</span>
+                    <span>{habit.lowEnergyTarget}</span>
+                  </div>
+                </div>
+              )}
 
-            <div className="drawer-actions">
-              <button
-                type="button"
-                className={`drawer-btn${isDone ? ' is-active' : ''}`}
-                onClick={() => {
-                  pulse();
-                  triggerHaptic('success');
-                  onSetStatus(habit, isDone ? 'none' : 'done');
-                  setExpanded(false);
-                }}
-              >
-                <CheckIcon size={13} />
-                {isDone ? 'Undo' : 'Done'}
-              </button>
-              <button
-                type="button"
-                className={`drawer-btn${isLow ? ' is-active' : ''}`}
-                onClick={() => {
-                  pulse();
-                  triggerHaptic('medium');
-                  onSetStatus(habit, isLow ? 'none' : 'low');
-                  setExpanded(false);
-                }}
-              >
-                <LowBoltIcon size={12} />
-                {isLow ? 'Clear' : 'Low 0.5'}
-              </button>
-              <button
-                type="button"
-                className="drawer-btn"
-                onClick={() => {
-                  triggerHaptic('light');
-                  onOpenTimer(habit);
-                  setExpanded(false);
-                }}
-              >
-                <PlayIcon size={10} />
-                Focus
-              </button>
-              <button
-                type="button"
-                className="drawer-btn"
-                onClick={() => {
-                  triggerHaptic('light');
-                  onEditHabit(habit);
-                  setExpanded(false);
-                }}
-              >
-                <EditIcon size={12} />
-                Edit
-              </button>
+              <div className="drawer-actions">
+                <button
+                  type="button"
+                  className={`drawer-btn${isDone ? ' is-active' : ''}`}
+                  onClick={() => {
+                    pulse();
+                    triggerHaptic('success');
+                    onSetStatus(habit, isDone ? 'none' : 'done');
+                  }}
+                >
+                  <CheckIcon size={14} />
+                  {isDone ? 'Undo' : 'Done'}
+                </button>
+                <button
+                  type="button"
+                  className={`drawer-btn${isLow ? ' is-active' : ''}`}
+                  onClick={() => {
+                    pulse();
+                    triggerHaptic('medium');
+                    onSetStatus(habit, isLow ? 'none' : 'low');
+                  }}
+                >
+                  <LowBoltIcon size={14} />
+                  {isLow ? 'Clear' : 'Low 0.5'}
+                </button>
+                <button
+                  type="button"
+                  className="drawer-btn"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onOpenTimer(habit);
+                  }}
+                >
+                  <PlayIcon size={12} />
+                  Focus
+                </button>
+                <button
+                  type="button"
+                  className="drawer-btn"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onEditHabit(habit);
+                  }}
+                >
+                  <EditIcon size={14} />
+                  Edit
+                </button>
+              </div>
             </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

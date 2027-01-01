@@ -106,8 +106,8 @@ interface ProgressRingProps {
 
 export const ProgressRing: React.FC<ProgressRingProps> = ({
   percent,
-  size = 44,
-  stroke = 3.2,
+  size = 54,
+  stroke = 4,
   label,
 }) => {
   const safe = Math.max(0, Math.min(100, percent));
@@ -127,7 +127,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="rgba(255,255,255,0.12)"
+          stroke="rgba(255,255,255,0.14)"
           strokeWidth={stroke}
         />
         <circle
@@ -141,7 +141,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           strokeDasharray={c}
           strokeDashoffset={offset}
           style={{
-            transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: 'stroke-dashoffset 480ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         />
       </svg>
@@ -171,12 +171,12 @@ export const WeekStrip: React.FC<WeekStripProps> = ({
       }}
       aria-label="Previous week"
     >
-      <ChevronLeftIcon size={15} />
+      <ChevronLeftIcon size={17} />
     </button>
 
     <div className="week-strip-days">
       {days.map((day) => {
-        const ringR = 13.5;
+        const ringR = 15;
         const ringC = 2 * Math.PI * ringR;
         const ringOffset = ringC * (1 - Math.max(0, Math.min(100, day.percent)) / 100);
         return (
@@ -195,30 +195,33 @@ export const WeekStrip: React.FC<WeekStripProps> = ({
           >
             <span className="week-day-letter">{day.shortLabel}</span>
             <span className="week-day-ring-box">
-              <svg viewBox="0 0 32 32" className="week-day-svg" aria-hidden="true">
+              <svg viewBox="0 0 36 36" className="week-day-svg" aria-hidden="true">
                 <circle
-                  cx="16"
-                  cy="16"
+                  cx="18"
+                  cy="18"
                   r={ringR}
                   fill="none"
                   stroke={
                     day.isSelected
-                      ? 'rgba(0,0,0,0.16)'
-                      : 'rgba(255,255,255,0.11)'
+                      ? 'rgba(0,0,0,0.18)'
+                      : 'rgba(255,255,255,0.13)'
                   }
-                  strokeWidth="2.1"
+                  strokeWidth="2.5"
                 />
                 {day.percent > 0 && (
                   <circle
-                    cx="16"
-                    cy="16"
+                    cx="18"
+                    cy="18"
                     r={ringR}
                     fill="none"
                     stroke={day.isSelected ? '#000000' : '#ffffff'}
-                    strokeWidth="2.1"
+                    strokeWidth="2.5"
                     strokeLinecap="round"
                     strokeDasharray={ringC}
                     strokeDashoffset={ringOffset}
+                    style={{
+                      transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
                   />
                 )}
               </svg>
@@ -238,7 +241,7 @@ export const WeekStrip: React.FC<WeekStripProps> = ({
       }}
       aria-label="Next week"
     >
-      <ChevronRightIcon size={15} />
+      <ChevronRightIcon size={17} />
     </button>
   </div>
 );
@@ -299,7 +302,7 @@ export const DynamicIslandPill: React.FC<DynamicIslandPillProps> = ({
             }}
             aria-label={session.isRunning ? 'Pause timer' : 'Resume timer'}
           >
-            {session.isRunning ? <PauseIcon size={12} /> : <PlayIcon size={11} />}
+            {session.isRunning ? <PauseIcon size={13} /> : <PlayIcon size={12} />}
           </button>
         )}
 

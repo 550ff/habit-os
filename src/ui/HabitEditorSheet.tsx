@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
 import { createHabitId, resolveHabitIcon, WINDOWS } from '../logic/habits';
 import { triggerHaptic } from '../native/bridge';
-import type { Habit, HabitIconId, WindowId } from '../types';
-import { CloseIcon, HABIT_ICON_OPTIONS, HabitGlyph } from './icons';
+import type { Habit, HabitIconId, HabitStep, WindowId } from '../types';
+import {
+  CloseIcon,
+  HABIT_ICON_OPTIONS,
+  HabitGlyph,
+  PlusIcon,
+  TrashIcon,
+} from './icons';
 import { IosSwitch } from './IosControls';
 
 interface HabitEditorSheetProps {
@@ -38,6 +44,8 @@ const WINDOW_SHORT_LABELS: Record<WindowId, string> = {
   night: 'Night',
 };
 
+const DURATION_PRESETS = [5, 10, 15, 25, 40];
+
 export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
   existingHabit,
   allHabits,
@@ -56,6 +64,12 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
   const [cadence, setCadence] = useState<number[]>(
     existingHabit ? [...existingHabit.cadence] : [0, 1, 2, 3, 4, 5, 6],
   );
+  const [durationMinutes, setDurationMinutes] = useState(
+    existingHabit?.durationMinutes ?? 15,
+  );
+  const [scheduledTime, setScheduledTime] = useState(
+    existingHabit?.scheduledTime ?? '',
+  );
   const [normalTarget, setNormalTarget] = useState(existingHabit?.normalTarget ?? '');
   const [lowEnergyTarget, setLowEnergyTarget] = useState(
     existingHabit?.lowEnergyTarget ?? '',
@@ -67,6 +81,15 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
     existingHabit?.targetCount ? String(existingHabit.targetCount) : '',
   );
   const [reminderTime, setReminderTime] = useState(existingHabit?.reminderTime ?? '');
+  const [steps, setSteps] = useState<HabitStep[]>(
+    existingHabit?.steps
+      ? existingHabit.steps.map((s) => ({
+          ...s,
+          ...(s.weekdays ? { weekdays: [...s.weekdays] } : {}),
+        }))
+      : [],
+  );
+  const [newStepLabel, setNewStepLabel] = useState('');
   const [badgeLabel, setBadgeLabel] = useState(initialBadge?.label ?? '');
   const [badgeDays, setBadgeDays] = useState<number[]>(
     initialBadge ? [...initialBadge.weekdays] : [1, 3, 5],
@@ -85,6 +108,17 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
       ? list.filter((d) => d !== day)
       : [...list, day].sort((a, b) => a - b);
     setter(next);
+  };
+
+  const handleAddStep = () => {
+    const clean = newStepLabel.trim();
+    if (!clean) return;
+    triggerHaptic('light');
+    setSteps((prev) => [
+      ...prev,
+      { id: `step_${Date.now()}_${prev.length}`, label: clean },
+    ]);
+    setNewStepLabel('');
   };
 
   const handleSubmit = (event: React.FormEvent) => {
@@ -106,6 +140,9 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
     const timerVal = Number(timerMinutes);
     const countVal = Number(targetCount);
     const cleanBadge = badgeLabel.trim().toUpperCase().slice(0, 18);
+    const finalSteps = newStepLabel.trim()
+      ? [...steps, { id: `step_${Date.now()}_end`, label: newStepLabel.trim() }]
+      : steps;
 
     const habit: Habit = {
       id,
@@ -113,9 +150,12 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
       window: win,
       cadence: [...cadence].sort((a, b) => a - b),
       icon,
+      durationMinutes,
       normalTarget: normalTarget.trim() || 'Complete target',
       lowEnergyTarget: lowEnergyTarget.trim() || 'Minimum viable effort',
       ...(shortHint.trim() ? { shortHint: shortHint.trim().slice(0, 48) } : {}),
+      ...(scheduledTime.trim() ? { scheduledTime: scheduledTime.trim() } : {}),
+      ...(finalSteps.length > 0 ? { steps: finalSteps } : {}),
       ...(Number.isFinite(timerVal) && timerVal > 0
         ? { timerMinutes: Math.min(240, Math.round(timerVal)) }
         : {}),
@@ -156,13 +196,12 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
             onClick={onClose}
             aria-label="Close habit editor"
           >
-            <CloseIcon size={18} />
+            <CloseIcon size={19} />
           </button>
         </div>
 
         {error && <div className="status-banner">{error}</div>}
 
-        {/* Icon Picker */}
         <div className="field-group">
           <span className="field-label">Icon</span>
           <div className="icon-picker-strip">
@@ -178,13 +217,12 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                 aria-label={opt.label}
                 aria-pressed={icon === opt.id}
               >
-                <HabitGlyph icon={opt.id} size={17} />
+                <HabitGlyph icon={opt.id} size={19} />
               </button>
             ))}
           </div>
         </div>
 
-        {/* Name & Short Label */}
         <div className="field-group">
           <label className="field-label" htmlFor="he-title">
             Name
@@ -202,7 +240,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
 
         <div className="field-group">
           <label className="field-label" htmlFor="he-hint">
-            Short Subtitle (shown cleanly on Today)
+            Short Hint
           </label>
           <input
             id="he-hint"
@@ -210,11 +248,10 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
             type="text"
             value={shortHint}
             onChange={(e) => setShortHint(e.target.value)}
-            placeholder="e.g. 20m brisk walk"
+            placeholder="e.g. 20m brisk walk + stretch"
           />
         </div>
 
-        {/* Window 5-pill selector (zero <select>) */}
         <div className="field-group">
           <span className="field-label">Time Block</span>
           <div className="window-pill-grid">
@@ -227,7 +264,6 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                   triggerHaptic('light');
                   setWin(w.id);
                 }}
-                aria-pressed={win === w.id}
               >
                 {WINDOW_SHORT_LABELS[w.id]}
               </button>
@@ -235,7 +271,73 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
           </div>
         </div>
 
-        {/* Cadence presets + weekday chips */}
+        <div className="field-group">
+          <span className="field-label">Estimated Duration</span>
+          <div className="window-pill-grid">
+            {DURATION_PRESETS.map((mins) => (
+              <button
+                key={mins}
+                type="button"
+                className={`choice-pill mono${durationMinutes === mins ? ' is-selected' : ''}`}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setDurationMinutes(mins);
+                }}
+              >
+                {mins}m
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Dynamic Ordered Steps Builder */}
+        <div className="field-group">
+          <span className="field-label">Step-by-Step Guide ({steps.length})</span>
+          {steps.length > 0 && (
+            <div className="editor-steps-list">
+              {steps.map((s, idx) => (
+                <div key={s.id} className="editor-step-item">
+                  <span className="editor-step-num mono">{idx + 1}</span>
+                  <span className="editor-step-text">{s.label}</span>
+                  <button
+                    type="button"
+                    className="tiny-icon-btn"
+                    onClick={() =>
+                      setSteps((prev) => prev.filter((item) => item.id !== s.id))
+                    }
+                    aria-label={`Delete step ${idx + 1}`}
+                  >
+                    <TrashIcon size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="inline-add-row">
+            <input
+              type="text"
+              className="field-input"
+              value={newStepLabel}
+              onChange={(e) => setNewStepLabel(e.target.value)}
+              placeholder="Add accurate step (e.g. Wash 45s & rinse)"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddStep();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="inline-add-btn"
+              onClick={handleAddStep}
+              aria-label="Add step"
+            >
+              <PlusIcon size={20} />
+            </button>
+          </div>
+        </div>
+
         <div className="field-group">
           <span className="field-label">Schedule Days</span>
           <div className="preset-row">
@@ -266,7 +368,6 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                   type="button"
                   className={`day-chip${selected ? ' is-selected' : ''}`}
                   onClick={() => toggleDay(day, cadence, setCadence)}
-                  aria-pressed={selected}
                 >
                   {label}
                 </button>
@@ -275,7 +376,68 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
           </div>
         </div>
 
-        {/* Targets */}
+        <div className="field-row-2">
+          <div className="field-group">
+            <label className="field-label" htmlFor="he-anchor">
+              Fixed Start Time
+            </label>
+            <input
+              id="he-anchor"
+              className="time-field-input"
+              type="time"
+              value={scheduledTime}
+              onChange={(e) => setScheduledTime(e.target.value)}
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor="he-reminder">
+              Alert Time
+            </label>
+            <input
+              id="he-reminder"
+              className="time-field-input"
+              type="time"
+              value={reminderTime}
+              onChange={(e) => setReminderTime(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="field-row-2">
+          <div className="field-group">
+            <label className="field-label" htmlFor="he-timer">
+              Focus Timer (m)
+            </label>
+            <input
+              id="he-timer"
+              className="field-input mono"
+              type="number"
+              min={0}
+              max={240}
+              inputMode="numeric"
+              value={timerMinutes}
+              onChange={(e) => setTimerMinutes(e.target.value)}
+              placeholder="Optional"
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor="he-count">
+              Tap Counter
+            </label>
+            <input
+              id="he-count"
+              className="field-input mono"
+              type="number"
+              min={0}
+              max={50}
+              inputMode="numeric"
+              value={targetCount}
+              onChange={(e) => setTargetCount(e.target.value)}
+              placeholder="e.g. 3"
+            />
+          </div>
+        </div>
+
         <div className="field-group">
           <label className="field-label" htmlFor="he-normal">
             Full Target
@@ -285,7 +447,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
             className="field-textarea"
             value={normalTarget}
             onChange={(e) => setNormalTarget(e.target.value)}
-            placeholder="What a complete session looks like"
+            placeholder="Complete session goal"
           />
         </div>
 
@@ -298,62 +460,13 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
             className="field-textarea"
             value={lowEnergyTarget}
             onChange={(e) => setLowEnergyTarget(e.target.value)}
-            placeholder="Minimum effort that still protects your streak"
+            placeholder="Minimum version that keeps your streak alive"
           />
         </div>
 
-        {/* Numbers row */}
-        <div className="field-row-3">
-          <div className="field-group">
-            <label className="field-label" htmlFor="he-reminder">
-              Alert
-            </label>
-            <input
-              id="he-reminder"
-              className="time-field-input"
-              type="time"
-              value={reminderTime}
-              onChange={(e) => setReminderTime(e.target.value)}
-            />
-          </div>
-          <div className="field-group">
-            <label className="field-label" htmlFor="he-timer">
-              Timer (m)
-            </label>
-            <input
-              id="he-timer"
-              className="field-input mono"
-              type="number"
-              min={0}
-              max={240}
-              inputMode="numeric"
-              value={timerMinutes}
-              onChange={(e) => setTimerMinutes(e.target.value)}
-              placeholder="—"
-            />
-          </div>
-          <div className="field-group">
-            <label className="field-label" htmlFor="he-count">
-              Counter
-            </label>
-            <input
-              id="he-count"
-              className="field-input mono"
-              type="number"
-              min={0}
-              max={50}
-              inputMode="numeric"
-              value={targetCount}
-              onChange={(e) => setTargetCount(e.target.value)}
-              placeholder="—"
-            />
-          </div>
-        </div>
-
-        {/* Optional Rotation Chip */}
         <div className="field-group">
           <label className="field-label" htmlFor="he-badge">
-            Rotation Chip (Optional · e.g. HAIR WASH / SERUM)
+            Rotation Chip (Optional)
           </label>
           <input
             id="he-badge"
@@ -361,7 +474,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
             type="text"
             value={badgeLabel}
             onChange={(e) => setBadgeLabel(e.target.value)}
-            placeholder="Leave blank for none"
+            placeholder="e.g. HAIR WASH / SERUM"
           />
           {badgeLabel.trim().length > 0 && (
             <div className="weekday-chips">
@@ -373,7 +486,6 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
                     type="button"
                     className={`day-chip${selected ? ' is-selected' : ''}`}
                     onClick={() => toggleDay(day, badgeDays, setBadgeDays)}
-                    aria-pressed={selected}
                   >
                     {label}
                   </button>
@@ -383,7 +495,6 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
           )}
         </div>
 
-        {/* iOS Switch Rows */}
         <div className="inset-group">
           <div className="switch-row">
             <div>
@@ -399,7 +510,7 @@ export const HabitEditorSheet: React.FC<HabitEditorSheetProps> = ({
           <div className="switch-row">
             <div>
               <div className="switch-row-title">Active in Schedule</div>
-              <div className="switch-row-sub">Included in Today &amp; reminders</div>
+              <div className="switch-row-sub">Included in Today &amp; alerts</div>
             </div>
             <IosSwitch
               checked={enabled}
