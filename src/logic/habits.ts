@@ -1,0 +1,562 @@
+import type {
+  CompletionStatus,
+  DayCompletionStats,
+  Habit,
+  HabitLogEntry,
+  HeatmapCell,
+  LogsByDate,
+  WindowId,
+  WindowMeta,
+} from '../types';
+
+export const WINDOWS: WindowMeta[] = [
+  { id: 'morning', label: 'Morning', pillLabel: 'MORNING', timeHint: '5–11 AM' },
+  {
+    id: 'midday',
+    label: 'Mid-Day / College',
+    pillLabel: 'COLLEGE',
+    timeHint: '11 AM–4 PM',
+  },
+  {
+    id: 'afternoon',
+    label: 'Late Afternoon',
+    pillLabel: 'AFTERNOON',
+    timeHint: '4–6 PM',
+  },
+  { id: 'evening', label: 'Evening', pillLabel: 'EVENING', timeHint: '6–10 PM' },
+  { id: 'night', label: 'Night', pillLabel: 'NIGHT', timeHint: '10 PM–5 AM' },
+];
+
+export const WINDOW_BY_ID: Record<WindowId, WindowMeta> = WINDOWS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<WindowId, WindowMeta>,
+);
+
+const WEEKDAY_SHORT = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const MONTH_SHORT = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+];
+
+const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** Local YYYY-MM-DD key (avoids UTC toISOString off-by-one bugs). */
+export function toLocalDateKey(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+export function isValidDateKey(key: string): boolean {
+  const match = DATE_KEY_RE.exec(key);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(year, month - 1, day, 12, 0, 0);
+  return (
+    d.getFullYear() === year &&
+    d.getMonth() === month - 1 &&
+    d.getDate() === day
+  );
+}
+
+/** Parse YYYY-MM-DD at local noon to stay immune to DST midnight shifts. */
+export function parseLocalDateKey(dateKey: string): Date {
+  const match = DATE_KEY_RE.exec(dateKey);
+  if (!match) {
+    throw new Error(`Invalid date key: ${dateKey}`);
+  }
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0);
+}
+
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const d = parseLocalDateKey(dateKey);
+  d.setDate(d.getDate() + deltaDays);
+  return toLocalDateKey(d);
+}
+
+/** Returns 0 (Sun) .. 6 (Sat) in local calendar time. */
+export function getWeekdayFromDateKey(dateKey: string): number {
+  return parseLocalDateKey(dateKey).getDay();
+}
+
+export function getMonthShortLabel(dateKey: string): string {
+  const d = parseLocalDateKey(dateKey);
+  const name = MONTH_SHORT[d.getMonth()];
+  return name.charAt(0) + name.slice(1).toLowerCase();
+}
+
+/** Formats YYYY-MM-DD as e.g. "FRI, JAN 1". */
+export function formatDisplayDate(dateKey: string): string {
+  const d = parseLocalDateKey(dateKey);
+  return `${WEEKDAY_SHORT[d.getDay()]}, ${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
+}
+
+/** Maps a local hour (0..23) to the active time-of-day window. */
+export function getCurrentWindow(hour: number): WindowId {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  if (h >= 5 && h < 11) return 'morning';
+  if (h >= 11 && h < 16) return 'midday';
+  if (h >= 16 && h < 18) return 'afternoon';
+  if (h >= 18 && h < 22) return 'evening';
+  return 'night';
+}
+
+/** Floats the active window to the top, keeping the rest in natural day order. */
+export function getOrderedWindows(activeWindow: WindowId): WindowMeta[] {
+  const active = WINDOW_BY_ID[activeWindow];
+  return [active, ...WINDOWS.filter((w) => w.id !== activeWindow)];
+}
+
+export function isHabitEnabled(habit: Habit): boolean {
+  return habit.enabled !== false;
+}
+
+export function isHabitScheduledOnDate(habit: Habit, dateKey: string): boolean {
+  if (!isHabitEnabled(habit)) return false;
+  const weekday = getWeekdayFromDateKey(dateKey);
+  return habit.cadence.includes(weekday);
+}
+
+/** Filters active habits to those scheduled on the given local YYYY-MM-DD date. */
+export function getHabitsForDate(habits: Habit[], dateKey: string): Habit[] {
+  const weekday = getWeekdayFromDateKey(dateKey);
+  return habits.filter((h) => isHabitEnabled(h) && h.cadence.includes(weekday));
+}
+
+export function getContextualBadges(habit: Habit, dateKey: string): string[] {
+  if (!habit.badges || habit.badges.length === 0) return [];
+  const weekday = getWeekdayFromDateKey(dateKey);
+  return habit.badges
+    .filter((rule) => rule.weekdays.includes(weekday))
+    .map((rule) => rule.label);
+}
+
+export function formatCadenceLabel(cadence: number[]): string {
+  if (cadence.length === 7) return 'Daily';
+  const sorted = [...new Set(cadence)].sort((a, b) => a - b);
+  const sig = sorted.join(',');
+  if (sig === '1,2,3,4,5') return 'Mon–Fri';
+  if (sig === '1,2,3,4,5,6') return 'Mon–Sat';
+  if (sig === '0,6') return 'Weekends';
+  const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return sorted.map((d) => names[d]).join(' · ');
+}
+
+export function clampHabitCount(count: number, targetCount: number): number {
+  const max = Math.max(1, Math.floor(targetCount));
+  if (!Number.isFinite(count)) return 0;
+  return Math.max(0, Math.min(max, Math.round(count)));
+}
+
+export function getEntry(
+  logs: LogsByDate,
+  dateKey: string,
+  habitId: string,
+): HabitLogEntry {
+  return logs[dateKey]?.[habitId] ?? { status: 'none' };
+}
+
+export function statusScore(status: CompletionStatus): number {
+  if (status === 'done') return 1;
+  if (status === 'low') return 0.5;
+  return 0;
+}
+
+export function setEntryStatus(
+  logs: LogsByDate,
+  dateKey: string,
+  habit: Habit,
+  status: CompletionStatus,
+  nowIso?: string,
+): LogsByDate {
+  const prevDay = logs[dateKey] ?? {};
+  const prevEntry = prevDay[habit.id];
+
+  let nextCount = prevEntry?.count;
+  if (typeof habit.targetCount === 'number' && habit.targetCount > 0) {
+    if (status === 'done') {
+      nextCount = habit.targetCount;
+    } else if (status === 'none') {
+      nextCount = 0;
+    } else {
+      const current = prevEntry?.count ?? 0;
+      nextCount =
+        current >= 1 && current < habit.targetCount
+          ? current
+          : Math.min(1, habit.targetCount);
+    }
+  }
+
+  const nextDay = { ...prevDay };
+  if (status === 'none' && (!nextCount || nextCount === 0)) {
+    delete nextDay[habit.id];
+  } else {
+    nextDay[habit.id] = {
+      status,
+      ...(typeof nextCount === 'number' ? { count: nextCount } : {}),
+      ...(nowIso ? { updatedAt: nowIso } : {}),
+    };
+  }
+
+  const nextLogs = { ...logs };
+  if (Object.keys(nextDay).length === 0) {
+    delete nextLogs[dateKey];
+  } else {
+    nextLogs[dateKey] = nextDay;
+  }
+  return nextLogs;
+}
+
+export function setBatchLowStatus(
+  logs: LogsByDate,
+  dateKey: string,
+  habits: Habit[],
+  habitIds: string[],
+  nowIso?: string,
+): LogsByDate {
+  const targetSet = new Set(habitIds);
+  let nextLogs = logs;
+  for (const habit of habits) {
+    if (!targetSet.has(habit.id)) continue;
+    if (getEntry(nextLogs, dateKey, habit.id).status !== 'none') continue;
+    nextLogs = setEntryStatus(nextLogs, dateKey, habit, 'low', nowIso);
+  }
+  return nextLogs;
+}
+
+export function incrementHabitCount(
+  logs: LogsByDate,
+  dateKey: string,
+  habit: Habit,
+  delta = 1,
+  nowIso?: string,
+): LogsByDate {
+  const target = habit.targetCount ?? 1;
+  const prev = getEntry(logs, dateKey, habit.id);
+  const current = clampHabitCount(
+    prev.count ?? (prev.status === 'done' ? target : 0),
+    target,
+  );
+  const nextCount = clampHabitCount(current + delta, target);
+
+  let nextStatus: CompletionStatus = 'none';
+  if (nextCount >= target) nextStatus = 'done';
+  else if (nextCount > 0) nextStatus = 'low';
+
+  const prevDay = logs[dateKey] ?? {};
+  const nextDay = { ...prevDay };
+
+  if (nextCount === 0) {
+    delete nextDay[habit.id];
+  } else {
+    nextDay[habit.id] = {
+      status: nextStatus,
+      count: nextCount,
+      ...(nowIso ? { updatedAt: nowIso } : {}),
+    };
+  }
+
+  const nextLogs = { ...logs };
+  if (Object.keys(nextDay).length === 0) {
+    delete nextLogs[dateKey];
+  } else {
+    nextLogs[dateKey] = nextDay;
+  }
+  return nextLogs;
+}
+
+export function cycleHabitCount(
+  logs: LogsByDate,
+  dateKey: string,
+  habit: Habit,
+  nowIso?: string,
+): LogsByDate {
+  const target = habit.targetCount ?? 1;
+  const prev = getEntry(logs, dateKey, habit.id);
+  const current = clampHabitCount(
+    prev.count ?? (prev.status === 'done' ? target : 0),
+    target,
+  );
+  if (current >= target) {
+    return setEntryStatus(logs, dateKey, habit, 'none', nowIso);
+  }
+  return incrementHabitCount(logs, dateKey, habit, 1, nowIso);
+}
+
+/**
+ * Reorders a habit up (-1) or down (+1) within its own time window while
+ * preserving the relative order of all other windows.
+ */
+export function moveHabitWithinWindow(
+  habits: Habit[],
+  habitId: string,
+  direction: -1 | 1,
+): Habit[] {
+  const index = habits.findIndex((h) => h.id === habitId);
+  if (index < 0) return habits;
+  const targetWindow = habits[index].window;
+
+  const sameWindowIndices: number[] = [];
+  habits.forEach((h, i) => {
+    if (h.window === targetWindow) sameWindowIndices.push(i);
+  });
+
+  const pos = sameWindowIndices.indexOf(index);
+  const swapPos = pos + direction;
+  if (swapPos < 0 || swapPos >= sameWindowIndices.length) return habits;
+
+  const swapIndex = sameWindowIndices[swapPos];
+  const next = [...habits];
+  const temp = next[index];
+  next[index] = next[swapIndex];
+  next[swapIndex] = temp;
+  return next;
+}
+
+/**
+ * Computes completion stats for a single day.
+ * Low-energy ('low') counts as 0.5 toward the daily completion ring.
+ * Optional habits add credit when completed without penalizing skipped days.
+ */
+export function getDayCompletionStats(
+  habits: Habit[],
+  logs: LogsByDate,
+  dateKey: string,
+): DayCompletionStats {
+  const scheduled = getHabitsForDate(habits, dateKey);
+  if (scheduled.length === 0) {
+    return {
+      scheduledCount: 0,
+      requiredCount: 0,
+      doneCount: 0,
+      lowCount: 0,
+      score: 0,
+      percent: 0,
+    };
+  }
+
+  const required = scheduled.filter((h) => !h.optional);
+  const denominator = required.length > 0 ? required.length : scheduled.length;
+
+  let doneCount = 0;
+  let lowCount = 0;
+  let rawScore = 0;
+
+  for (const habit of scheduled) {
+    const entry = getEntry(logs, dateKey, habit.id);
+    if (entry.status === 'done') {
+      doneCount += 1;
+      rawScore += 1;
+    } else if (entry.status === 'low') {
+      lowCount += 1;
+      rawScore += 0.5;
+    }
+  }
+
+  const score = Math.min(denominator, rawScore);
+  const percent = Math.round((score / denominator) * 100);
+
+  return {
+    scheduledCount: scheduled.length,
+    requiredCount: required.length,
+    doneCount,
+    lowCount,
+    score,
+    percent,
+  };
+}
+
+/**
+ * Returns whether all required scheduled habits on a day are 'done' or 'low'.
+ * Returns null if no required habits are scheduled (rest day).
+ */
+export function isDayStreakKept(
+  habits: Habit[],
+  logs: LogsByDate,
+  dateKey: string,
+): boolean | null {
+  const scheduled = getHabitsForDate(habits, dateKey);
+  const required = scheduled.filter((h) => !h.optional);
+  if (required.length === 0) return null;
+
+  return required.every((h) => {
+    const status = getEntry(logs, dateKey, h.id).status;
+    return status === 'done' || status === 'low';
+  });
+}
+
+/**
+ * Per-habit streak ending on asOfDateKey.
+ * - Rest (unscheduled) days are ignored and never break the streak.
+ * - Both 'done' and 'low' preserve and increment the streak.
+ * - An unlogged asOfDateKey (today in progress) does not immediately zero the streak.
+ */
+export function getHabitStreak(
+  habit: Habit,
+  logs: LogsByDate,
+  asOfDateKey: string,
+  maxLookbackDays = 365,
+): number {
+  if (!isHabitEnabled(habit)) return 0;
+  let streak = 0;
+
+  for (let i = 0; i < maxLookbackDays; i++) {
+    const key = shiftDateKey(asOfDateKey, -i);
+    if (!isHabitScheduledOnDate(habit, key)) {
+      continue;
+    }
+    const status = getEntry(logs, key, habit.id).status;
+    if (status === 'done' || status === 'low') {
+      streak += 1;
+    } else if (i === 0) {
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  return streak;
+}
+
+export function getOverallStreaks(
+  habits: Habit[],
+  logs: LogsByDate,
+  asOfDateKey: string,
+  maxLookbackDays = 365,
+): { current: number; best: number } {
+  let current = 0;
+
+  for (let i = 0; i < maxLookbackDays; i++) {
+    const key = shiftDateKey(asOfDateKey, -i);
+    const kept = isDayStreakKept(habits, logs, key);
+    if (kept === null) continue;
+    if (kept) {
+      current += 1;
+    } else if (i === 0) {
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  const loggedKeys = Object.keys(logs).filter(isValidDateKey).sort();
+  if (loggedKeys.length === 0) {
+    return { current, best: current };
+  }
+
+  const startKey =
+    loggedKeys[0] < shiftDateKey(asOfDateKey, -(maxLookbackDays - 1))
+      ? loggedKeys[0]
+      : shiftDateKey(asOfDateKey, -(maxLookbackDays - 1));
+
+  let best = 0;
+  let running = 0;
+  let cursor = startKey;
+  let safety = 0;
+
+  while (cursor <= asOfDateKey && safety < 2000) {
+    const kept = isDayStreakKept(habits, logs, cursor);
+    if (kept === true) {
+      running += 1;
+      if (running > best) best = running;
+    } else if (kept === false) {
+      running = 0;
+    }
+    cursor = shiftDateKey(cursor, 1);
+    safety += 1;
+  }
+
+  return { current, best: Math.max(best, current) };
+}
+
+/** Average daily completion percentage across the trailing `days` window. */
+export function getConsistencyPercent(
+  habits: Habit[],
+  logs: LogsByDate,
+  asOfDateKey: string,
+  days: number,
+  offsetDays = 0,
+): number {
+  if (days <= 0) return 0;
+  let sum = 0;
+  let counted = 0;
+
+  for (let i = 0; i < days; i++) {
+    const key = shiftDateKey(asOfDateKey, -(i + offsetDays));
+    const stats = getDayCompletionStats(habits, logs, key);
+    if (stats.scheduledCount === 0) continue;
+    sum += stats.percent;
+    counted += 1;
+  }
+
+  return counted === 0 ? 0 : Math.round(sum / counted);
+}
+
+export function percentToHeatLevel(percent: number): 0 | 1 | 2 | 3 {
+  if (percent <= 0) return 0;
+  if (percent < 45) return 1;
+  if (percent < 85) return 2;
+  return 3;
+}
+
+/**
+ * Generates an 84-day (12-week) contribution heatmap ending on asOfDateKey,
+ * ordered oldest -> newest.
+ */
+export function generateHeatmap84(
+  habits: Habit[],
+  logs: LogsByDate,
+  asOfDateKey: string,
+): HeatmapCell[] {
+  const cells: HeatmapCell[] = [];
+
+  for (let i = 83; i >= 0; i--) {
+    const dateKey = shiftDateKey(asOfDateKey, -i);
+    const stats = getDayCompletionStats(habits, logs, dateKey);
+    cells.push({
+      dateKey,
+      weekday: getWeekdayFromDateKey(dateKey),
+      percent: stats.percent,
+      score: stats.score,
+      total: stats.requiredCount > 0 ? stats.requiredCount : stats.scheduledCount,
+      level: percentToHeatLevel(stats.percent),
+    });
+  }
+
+  return cells;
+}
+
+export function createHabitId(title: string, existingIds: Set<string>): string {
+  const base =
+    title
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 28) || 'habit';
+
+  if (!existingIds.has(base)) return base;
+  let suffix = 2;
+  while (existingIds.has(`${base}_${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}_${suffix}`;
+}
