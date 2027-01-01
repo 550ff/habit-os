@@ -1,15 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import type { Habit } from '../types';
-import { CheckIcon, CloseIcon, PauseIcon, PlayIcon, ResetIcon } from './icons';
+import React, { useEffect } from 'react';
+import { triggerHaptic } from '../native/bridge';
+import type { CompletionStatus, FocusSession } from '../types';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  LowBoltIcon,
+  PauseIcon,
+  PlayIcon,
+  ResetIcon,
+} from './icons';
 
 interface FocusTimerModalProps {
-  habit: Habit;
-  onClose: () => void;
-  onMarkDone: (habit: Habit) => void;
+  session: FocusSession;
+  onToggleRun: () => void;
+  onSelectPreset: (minutes: number) => void;
+  onAddFive: () => void;
+  onReset: () => void;
+  onMinimize: () => void;
+  onDiscard: () => void;
+  onComplete: (status: CompletionStatus) => void;
 }
 
-const RING_RADIUS = 108;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const RING_R = 114;
+const RING_C = 2 * Math.PI * RING_R;
+const PRESETS = [15, 25, 45, 60, 90];
 
 function formatClock(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -19,115 +34,131 @@ function formatClock(totalSeconds: number): string {
 }
 
 export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
-  habit,
-  onClose,
-  onMarkDone,
+  session,
+  onToggleRun,
+  onSelectPreset,
+  onAddFive,
+  onReset,
+  onMinimize,
+  onDiscard,
+  onComplete,
 }) => {
-  const initialSeconds = Math.max(60, (habit.timerMinutes ?? 15) * 60);
-  const [totalSeconds, setTotalSeconds] = useState(initialSeconds);
-  const [remainingSeconds, setRemainingSeconds] = useState(initialSeconds);
-  const [isRunning, setIsRunning] = useState(true);
-
-  useEffect(() => {
-    if (!isRunning || remainingSeconds <= 0) return;
-    const id = window.setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          setIsRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [isRunning, remainingSeconds]);
-
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') onMinimize();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onMinimize]);
 
   const progress =
-    totalSeconds > 0
-      ? Math.max(0, Math.min(1, 1 - remainingSeconds / totalSeconds))
+    session.totalSeconds > 0
+      ? Math.max(0, Math.min(1, 1 - session.remainingSeconds / session.totalSeconds))
       : 1;
-  const dashOffset = RING_CIRCUMFERENCE * (1 - progress);
-  const isFinished = remainingSeconds === 0;
-
-  const handleAddFive = () => {
-    setTotalSeconds((prev) => prev + 300);
-    setRemainingSeconds((prev) => prev + 300);
-  };
-
-  const handleReset = () => {
-    setIsRunning(false);
-    setTotalSeconds(initialSeconds);
-    setRemainingSeconds(initialSeconds);
-  };
+  const dashOffset = RING_C * (1 - progress);
+  const isFinished = session.remainingSeconds === 0;
+  const elapsedMin = Math.floor(
+    Math.max(0, session.totalSeconds - session.remainingSeconds) / 60,
+  );
+  const activePreset = Math.round(session.totalSeconds / 60);
 
   return (
     <div
       className="timer-screen"
       role="dialog"
       aria-modal="true"
-      aria-label={`${habit.title} focus timer`}
+      aria-label={`${session.title} focus timer`}
     >
       <div className="timer-inner">
         <div className="timer-top">
-          <span className="block-pill">
-            <span className="block-dot" />
-            FOCUS TIMER
-          </span>
           <button
             type="button"
-            className="icon-action-btn"
-            onClick={onClose}
-            aria-label="Close timer"
+            className="round-chrome-btn"
+            onClick={() => {
+              triggerHaptic('light');
+              onMinimize();
+            }}
+            aria-label="Minimize timer to Dynamic Island"
           >
-            <CloseIcon size={22} />
+            <ChevronDownIcon size={20} />
+          </button>
+
+          <span className="timer-kicker mono">
+            {isFinished
+              ? 'SESSION COMPLETE'
+              : session.isRunning
+                ? 'FOCUSING'
+                : 'PAUSED'}
+          </span>
+
+          <button
+            type="button"
+            className="round-chrome-btn"
+            onClick={() => {
+              triggerHaptic('light');
+              onDiscard();
+            }}
+            aria-label="Close and discard timer"
+          >
+            <CloseIcon size={18} />
           </button>
         </div>
 
         <div className="timer-center">
-          <div className="timer-ring-box">
-            <svg className="timer-ring-svg" viewBox="0 0 248 248">
+          <div className={`timer-ring-box${session.isRunning ? ' is-breathing' : ''}`}>
+            <svg className="timer-ring-svg" viewBox="0 0 264 264">
               <circle
-                cx="124"
-                cy="124"
-                r={RING_RADIUS}
+                cx="132"
+                cy="132"
+                r={RING_R}
                 fill="none"
-                stroke="#181818"
-                strokeWidth="7"
+                stroke="rgba(255,255,255,0.09)"
+                strokeWidth="6"
               />
               <circle
-                cx="124"
-                cy="124"
-                r={RING_RADIUS}
+                cx="132"
+                cy="132"
+                r={RING_R}
                 fill="none"
                 stroke="#ffffff"
-                strokeWidth="7"
+                strokeWidth="6"
                 strokeLinecap="round"
-                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDasharray={RING_C}
                 strokeDashoffset={dashOffset}
                 style={{
-                  transition: 'stroke-dashoffset 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  transition: 'stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               />
             </svg>
             <div className="timer-digits">
-              <span className="timer-time">{formatClock(remainingSeconds)}</span>
-              <span className="timer-status">
-                {isFinished ? 'COMPLETE' : isRunning ? 'IN SESSION' : 'PAUSED'}
+              <span className="timer-time mono">
+                {formatClock(session.remainingSeconds)}
+              </span>
+              <span className="timer-elapsed mono">
+                {elapsedMin > 0 ? `${elapsedMin}m logged` : 'Keep screen locked safe'}
               </span>
             </div>
           </div>
 
           <div className="timer-heading">
-            <div className="timer-title">{habit.title}</div>
-            <div className="timer-target">{habit.normalTarget}</div>
+            <div className="timer-title">{session.title}</div>
+            <div className="timer-target">{session.subtitle}</div>
+          </div>
+
+          <div className="timer-presets" role="group" aria-label="Focus duration presets">
+            {PRESETS.map((mins) => (
+              <button
+                key={mins}
+                type="button"
+                className={`preset-pill mono${activePreset === mins ? ' is-active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onSelectPreset(mins);
+                }}
+              >
+                {mins}m
+              </button>
+            ))}
           </div>
         </div>
 
@@ -137,32 +168,32 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
               type="button"
               className="btn-secondary"
               onClick={() => {
-                if (isFinished) {
-                  handleReset();
-                  setIsRunning(true);
-                } else {
-                  setIsRunning((prev) => !prev);
-                }
+                triggerHaptic('medium');
+                if (isFinished) onReset();
+                else onToggleRun();
               }}
             >
-              {isRunning ? (
+              {session.isRunning ? (
                 <>
-                  <PauseIcon size={15} />
+                  <PauseIcon size={14} />
                   Pause
                 </>
               ) : (
                 <>
-                  <PlayIcon size={14} />
-                  {isFinished ? 'Restart' : 'Start'}
+                  <PlayIcon size={13} />
+                  {isFinished ? 'Restart' : 'Resume'}
                 </>
               )}
             </button>
             <button
               type="button"
-              className="btn-secondary"
-              onClick={handleAddFive}
+              className="btn-secondary mono"
+              onClick={() => {
+                triggerHaptic('light');
+                onAddFive();
+              }}
             >
-              +5m
+              +5 min
             </button>
           </div>
 
@@ -170,22 +201,40 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
             type="button"
             className="btn-primary"
             onClick={() => {
-              onMarkDone(habit);
-              onClose();
+              triggerHaptic('success');
+              onComplete('done');
             }}
           >
             <CheckIcon size={17} />
-            Mark Done
+            {session.habitId ? 'Complete & Log' : 'Finish Session'}
           </button>
 
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={handleReset}
-          >
-            <ResetIcon size={14} />
-            Reset Timer
-          </button>
+          <div className="timer-bottom-links">
+            {session.habitId && (
+              <button
+                type="button"
+                className="timer-text-btn"
+                onClick={() => {
+                  triggerHaptic('medium');
+                  onComplete('low');
+                }}
+              >
+                <LowBoltIcon size={12} />
+                Log Low (0.5)
+              </button>
+            )}
+            <button
+              type="button"
+              className="timer-text-btn"
+              onClick={() => {
+                triggerHaptic('light');
+                onReset();
+              }}
+            >
+              <ResetIcon size={13} />
+              Reset
+            </button>
+          </div>
         </div>
       </div>
     </div>
