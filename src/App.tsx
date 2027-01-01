@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getAtmosphereForHour } from './logic/engine';
 import {
   addFocusMinutes,
   createHabitId,
@@ -68,6 +69,7 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabId>('today');
   const [now, setNow] = useState<Date>(() => new Date());
   const todayKey = toLocalDateKey(now);
+  const atmosphere = getAtmosphereForHour(now.getHours());
 
   const [focusSession, setFocusSession] = useState<FocusSession | null>(null);
   const [habitEditor, setHabitEditor] = useState<{
@@ -309,7 +311,6 @@ export const App: React.FC = () => {
     });
   };
 
-  // Task handlers
   const handleQuickAddTask = (title: string, priority: TaskPriority) => {
     const task: TaskItem = {
       id: `task_${Date.now()}`,
@@ -526,10 +527,12 @@ export const App: React.FC = () => {
             : 'College Mode';
 
   return (
-    <div className="app-viewport">
+    <div className="app-viewport" data-atmosphere={atmosphere}>
       <div className="grain-overlay" aria-hidden="true" />
 
       <div className="phone-shell">
+        <div className="ambient-aurora" aria-hidden="true" />
+
         {focusSession && !focusSession.isExpanded && (
           <DynamicIslandPill
             session={focusSession}
@@ -649,7 +652,6 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Calm 4-Tab Dock (Now · Tasks · Stats · Plan) + Quick Add */}
         <div className="dock-wrap">
           <div className="dock-cluster">
             <nav className="bottom-dock" aria-label="Main navigation">

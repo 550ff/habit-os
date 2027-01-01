@@ -6,7 +6,7 @@ import {
   getStepsForDate,
   resolveHabitIcon,
 } from '../logic/habits';
-import { computeLiveFocusState } from '../logic/engine';
+import { computeLiveFocusState, getDailyGroundingLine } from '../logic/engine';
 import { formatDurationShort } from '../logic/schedule';
 import { triggerHaptic } from '../native/bridge';
 import type {
@@ -81,6 +81,8 @@ export const TodayTab: React.FC<TodayTabProps> = ({
     [habits, logs, todayKey, focus.mode],
   );
 
+  const groundingLine = useMemo(() => getDailyGroundingLine(todayKey), [todayKey]);
+
   const primary = focus.primaryItem;
   const primaryHabit = primary?.kind === 'habit' ? primary.habit ?? null : null;
   const primaryTask = primary?.kind === 'task' ? primary.task ?? null : null;
@@ -89,26 +91,37 @@ export const TodayTab: React.FC<TodayTabProps> = ({
   const primaryBadges = primaryHabit ? getContextualBadges(primaryHabit, todayKey) : [];
   const primarySteps = primaryHabit ? getStepsForDate(primaryHabit, todayKey) : [];
   const doneStepSet = new Set(primaryEntry?.completedStepIds ?? []);
+  const doneStepsCount = primarySteps.filter((s) => doneStepSet.has(s.id)).length;
 
   const hydrationCount =
     primaryHabit && primaryHabit.targetCount
-      ? primaryEntry?.count ?? (primaryEntry?.status === 'done' ? primaryHabit.targetCount : 0)
+      ? primaryEntry?.count ??
+        (primaryEntry?.status === 'done' ? primaryHabit.targetCount : 0)
       : undefined;
 
-  const renderNextPreview = (item: ScheduledItem) => {
-    const title = item.kind === 'habit' ? item.habit!.title : item.task!.title;
+  const renderNextCard = (item: ScheduledItem) => {
+    const isHabit = item.kind === 'habit' && item.habit;
+    const title = isHabit ? item.habit!.title : item.task!.title;
     return (
-      <div className="up-next-strip" aria-label="Up next">
-        <span className="up-next-tag mono">NEXT</span>
-        <span className="up-next-time mono">{item.startLabel}</span>
-        <span className="up-next-title">{title}</span>
+      <div className="up-next-card" aria-label="Up next">
+        <span className="up-next-icon">
+          {isHabit ? (
+            <HabitGlyph icon={resolveHabitIcon(item.habit!)} size={17} />
+          ) : (
+            <TasksIcon size={16} />
+          )}
+        </span>
+        <div className="up-next-copy">
+          <span className="up-next-kicker mono">UP NEXT · {item.startLabel}</span>
+          <span className="up-next-title">{title}</span>
+        </div>
       </div>
     );
   };
 
   return (
     <div className="tab-panel now-stage">
-      {/* Minimal Status Bar: Holiday/College Mode + Today Progress */}
+      {/* Top Rhythm Row: Mode Pill + Visual Dot Flow (zero clutter) */}
       <div className="now-meta-row">
         <button
           type="button"
@@ -123,17 +136,33 @@ export const TodayTab: React.FC<TodayTabProps> = ({
           <ChevronRightIcon size={14} className="muted-icon" />
         </button>
 
-        <span className="now-progress-text mono">
-          {focus.completedItems.length}/{focus.allTodayItems.length}
-        </span>
+        <div
+          className="flow-dots"
+          aria-label={`${focus.completedItems.length} of ${focus.allTodayItems.length} completed`}
+        >
+          {focus.allTodayItems.slice(0, 14).map((item) => {
+            const isDone = item.state === 'done' || item.state === 'low';
+            const isCurrent = item.key === primary?.key;
+            return (
+              <span
+                key={item.key}
+                className={`flow-dot${isDone ? ' is-done' : ''}${
+                  isCurrent ? ' is-current' : ''
+                }`}
+              />
+            );
+          })}
+        </div>
       </div>
 
-      {/* ===================== CENTER STAGE: ONE THING AT A TIME ===================== */}
+      {/* ===================== HERO SINGLE-FOCUS CARD ===================== */}
       {primary && (
         <section
           className={`focus-card${focus.stage === 'active' ? ' is-live' : ''}`}
           aria-label="Current single focus"
         >
+          <div className="focus-card-glow" aria-hidden="true" />
+
           <div className="focus-card-top">
             <div className="focus-kicker-wrap">
               <span
@@ -157,7 +186,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
           <div className="focus-card-head">
             <div className="focus-icon-box">
               {primaryHabit ? (
-                <HabitGlyph icon={resolveHabitIcon(primaryHabit)} size={26} />
+                <HabitGlyph icon={resolveHabitIcon(primaryHabit)} size={27} />
               ) : (
                 <TasksIcon size={25} />
               )}
@@ -178,7 +207,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
           {(primaryBadges.length > 0 || (primaryHabit?.optional ?? false)) && (
             <div className="focus-badges">
               {primaryBadges.map((b) => (
-                <span key={b} className="micro-badge is-solid">
+                <span key={b} className="micro-badge is-accent">
                   {b}
                 </span>
               ))}
@@ -188,7 +217,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             </div>
           )}
 
-          {/* Hydration Interactive Bar (only if Hydration is the active item) */}
+          {/* Hydration Interactive Bar */}
           {primaryHabit?.targetCount && hydrationCount !== undefined && (
             <button
               type="button"
@@ -214,40 +243,52 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             </button>
           )}
 
-          {/* Ordered Micro-Steps (clean, calm, one tap each) */}
+          {/* Ordered Micro-Ritual Steps */}
           {primaryHabit && primarySteps.length > 0 && (
-            <div className="focus-steps">
-              {primarySteps.map((step, idx) => {
-                const checked = doneStepSet.has(step.id);
-                const isNextStep =
-                  !checked &&
-                  primarySteps.findIndex((s) => !doneStepSet.has(s.id)) === idx;
-                return (
-                  <button
-                    key={step.id}
-                    type="button"
-                    className={`focus-step-item${checked ? ' is-checked' : ''}${
-                      isNextStep ? ' is-current-step' : ''
-                    }`}
-                    onClick={() => {
-                      triggerHaptic(checked ? 'light' : 'success');
-                      onToggleStep(primaryHabit, step.id);
-                    }}
-                  >
-                    <span className={`step-box is-hero${checked ? ' is-checked' : ''}`}>
-                      {checked ? (
-                        <CheckIcon size={14} />
-                      ) : (
-                        <span className="mono">{idx + 1}</span>
+            <div className="focus-steps-wrap">
+              <div className="focus-steps-header mono">
+                <span>STEPS</span>
+                <span>
+                  {doneStepsCount}/{primarySteps.length}
+                </span>
+              </div>
+              <div className="focus-steps">
+                {primarySteps.map((step, idx) => {
+                  const checked = doneStepSet.has(step.id);
+                  const isNextStep =
+                    !checked &&
+                    primarySteps.findIndex((s) => !doneStepSet.has(s.id)) === idx;
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      className={`focus-step-item${checked ? ' is-checked' : ''}${
+                        isNextStep ? ' is-current-step' : ''
+                      }`}
+                      onClick={() => {
+                        triggerHaptic(checked ? 'light' : 'success');
+                        onToggleStep(primaryHabit, step.id);
+                      }}
+                    >
+                      <span
+                        className={`step-box is-hero${checked ? ' is-checked' : ''}${
+                          isNextStep ? ' is-next-box' : ''
+                        }`}
+                      >
+                        {checked ? (
+                          <CheckIcon size={14} />
+                        ) : (
+                          <span className="mono">{idx + 1}</span>
+                        )}
+                      </span>
+                      <span className="focus-step-text">{step.label}</span>
+                      {step.durationMin && (
+                        <span className="focus-step-dur mono">{step.durationMin}m</span>
                       )}
-                    </span>
-                    <span className="focus-step-text">{step.label}</span>
-                    {step.durationMin && (
-                      <span className="focus-step-dur mono">{step.durationMin}m</span>
-                    )}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -272,7 +313,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             </div>
           )}
 
-          {/* Primary Actions */}
+          {/* Signature Primary Action Row */}
           <div className="focus-primary-actions">
             <button
               type="button"
@@ -284,7 +325,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
               }}
             >
               <CheckIcon size={19} />
-              <span>Done</span>
+              <span>Mark Done</span>
             </button>
 
             <button
@@ -301,7 +342,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             </button>
           </div>
 
-          {/* Human-Friendly Low-Friction Escape Hatches (zero guilt) */}
+          {/* Gentle Human Escape Hatches */}
           {primaryHabit && (
             <div className="focus-secondary-actions">
               <button
@@ -313,7 +354,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                 }}
               >
                 <LowBoltIcon size={14} />
-                <span>Too Tired (Low)</span>
+                <span>Low (0.5)</span>
               </button>
 
               <button
@@ -325,7 +366,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
                 }}
               >
                 <FastForwardIcon size={13} />
-                <span>+30m Later</span>
+                <span>+30m</span>
               </button>
 
               <button
@@ -343,7 +384,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </section>
       )}
 
-      {/* Calm Day Complete State */}
+      {/* Calm Day Complete Card */}
       {focus.stage === 'day_complete' && (
         <section className="day-done-card" aria-label="Day complete">
           <div className="day-done-icon">
@@ -351,22 +392,21 @@ export const TodayTab: React.FC<TodayTabProps> = ({
           </div>
           <h2 className="day-done-title">You&apos;re done for today</h2>
           <p className="day-done-sub">
-            {dayStats.percent}% completed · Put the phone away and recharge for tomorrow.
+            {dayStats.percent}% complete · Put your phone away and get deep rest for tomorrow.
           </p>
         </section>
       )}
 
-      {/* ONLY ONE quiet "Up Next" line — zero overwhelm */}
-      {focus.nextItem && renderNextPreview(focus.nextItem)}
+      {/* Single Quiet Next Preview */}
+      {focus.nextItem && renderNextCard(focus.nextItem)}
 
-      {/* ===================== NIGHT SUMMARY & TOMORROW BRIEF ===================== */}
-      {/* Surfaces automatically at night (>= 9:00 PM) or when daytime items finish */}
+      {/* ===================== TIME-GATED NIGHT SUMMARY & TOMORROW BRIEF ===================== */}
       {focus.showNightSummary && (
         <section className="night-brief-card" aria-label="Night summary and tomorrow preview">
           <div className="night-brief-head">
             <div className="night-brief-title-row">
               <MoonIcon size={18} />
-              <span>Night Summary &amp; Tomorrow</span>
+              <span>Night Wrap &amp; Tomorrow</span>
             </div>
             <span className="night-score-pill mono">{dayStats.percent}% today</span>
           </div>
@@ -380,13 +420,11 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             </div>
 
             <div className="night-tomorrow-main">
-              <strong>
-                Wake at {focus.tomorrowBrief.wakeLabel}
-              </strong>
+              <strong>Wake at {focus.tomorrowBrief.wakeLabel}</strong>
               <span>
                 {focus.tomorrowBrief.mode === 'holiday'
-                  ? 'Holiday Schedule'
-                  : 'College Schedule'}
+                  ? 'Holiday Lifestyle'
+                  : 'College Rhythm'}
                 {' · '}
                 {focus.tomorrowBrief.scheduledHabitsCount} anchors
                 {focus.tomorrowBrief.scheduledTasksCount > 0
@@ -400,7 +438,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             {focus.tomorrowBrief.specialTags.length > 0 && (
               <div className="focus-badges">
                 {focus.tomorrowBrief.specialTags.map((tag) => (
-                  <span key={tag} className="micro-badge is-solid">
+                  <span key={tag} className="micro-badge is-accent">
                     {tag}
                   </span>
                 ))}
@@ -410,7 +448,10 @@ export const TodayTab: React.FC<TodayTabProps> = ({
         </section>
       )}
 
-      {/* Quiet Footer Action — ONLY opens if user explicitly wants to log what they did earlier today */}
+      {/* Understated Daily Grounding Whisper */}
+      <p className="grounding-whisper">{groundingLine}</p>
+
+      {/* Quiet Optional Check-In Trigger */}
       <div className="quiet-footer-wrap">
         <button
           type="button"
@@ -421,13 +462,13 @@ export const TodayTab: React.FC<TodayTabProps> = ({
           }}
         >
           <span>
-            Log what you did today ({focus.completedItems.length}/{focus.allTodayItems.length})
+            Today&apos;s Check-In ({focus.completedItems.length}/{focus.allTodayItems.length})
           </span>
           <ChevronRightIcon size={15} />
         </button>
       </div>
 
-      {/* Optional Today Quick-Log Sheet (only opens on tap — never clutters main screen) */}
+      {/* Slide-Up Check-In Sheet (only opens on explicit tap) */}
       {logSheetOpen && (
         <div
           className="overlay-backdrop"
@@ -453,7 +494,7 @@ export const TodayTab: React.FC<TodayTabProps> = ({
             </div>
 
             <div className="catchup-sheet-sub">
-              Quickly tick anything you already finished today. Low (0.5) keeps your streak safe.
+              Tick anything you already finished earlier today. Low (0.5) protects your streak.
             </div>
 
             <div className="inset-group">

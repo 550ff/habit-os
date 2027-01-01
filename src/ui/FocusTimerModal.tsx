@@ -106,13 +106,14 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
 
         <div className="timer-center">
           <div className={`timer-ring-box${session.isRunning ? ' is-breathing' : ''}`}>
+            <div className="timer-halo" aria-hidden="true" />
             <svg className="timer-ring-svg" viewBox="0 0 272 272">
               <circle
                 cx="136"
                 cy="136"
                 r={RING_R}
                 fill="none"
-                stroke="rgba(255,255,255,0.1)"
+                stroke="rgba(255,255,255,0.09)"
                 strokeWidth="7"
               />
               <circle
@@ -120,7 +121,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
                 cy="136"
                 r={RING_R}
                 fill="none"
-                stroke="#ffffff"
+                stroke="var(--accent)"
                 strokeWidth="7"
                 strokeLinecap="round"
                 strokeDasharray={RING_C}
@@ -135,7 +136,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
                 {formatClock(session.remainingSeconds)}
               </span>
               <span className="timer-elapsed mono">
-                {elapsedMin > 0 ? `${elapsedMin}m elapsed` : 'Screen-lock accurate'}
+                {elapsedMin > 0 ? `${elapsedMin}m elapsed` : 'Screen-lock safe'}
               </span>
             </div>
           </div>
@@ -145,7 +146,7 @@ export const FocusTimerModal: React.FC<FocusTimerModalProps> = ({
             <div className="timer-target">{session.subtitle}</div>
             {session.activeStepLabel && (
               <div className="timer-active-step">
-                Next step: {session.activeStepLabel}
+                Current step: {session.activeStepLabel}
               </div>
             )}
           </div>

@@ -1,14 +1,13 @@
 # Habit OS — Progress
 
-## Milestone 1–4: Core Shell, Auto-Schedule, iOS Monochrome & Tasks (DONE)
-- [x] Versioned `localStorage` (`v1/v2 → v3`), Capacitor 7 Android APK CI, Dynamic Island Focus Timer, `Tasks` tab, detailed `Stats`.
+## Milestone 1–5: Core Shell, Auto-Schedule, Single-Focus Engine & Holiday Mode (DONE)
+- [x] Versioned `localStorage` (`v1/v2 → v3`), Capacitor 7 Android APK CI, Dynamic Island Focus Timer, `Tasks` tab, detailed `Stats`, 35-day Holiday Mode (`Jan 1 – Feb 4`).
 
-## Milestone 5: Single-Focus Psychology Engine & 35-Day Holiday Mode (DONE)
-- [x] **Holiday Mode (Jan 1 – Feb 4, 2027 · 35 days) & College Mode Auto-Switcher** (`resolveScheduleMode`, `getHolidayCountdown` in `src/logic/schedule.ts`), configurable in `Plan` tab (`Auto | Holiday | College`).
-- [x] **Zero-Clutter Single-Focus Engine (`src/logic/engine.ts`):** Processes the full distributed timetable silently in the background, surfaces ONLY **1 active focus card** + **1 quiet `NEXT` line** on `Now`, rolls flexible habits forward without guilt, and hides expired past items from the main canvas.
-- [x] **Human-Friendly Controls (`src/ui/TodayTab.tsx`):** Big `Done` / `Focus` buttons, one-tap `Too Tired (Low)`, `+30m Later` snooze, `Skip`, and collapsible `Log what you did today` sheet.
-- [x] **Time-Gated Night Summary & Tomorrow Brief:** Automatically appears from 9:00 PM onwards (or when daytime items finish) with today's score + tomorrow's Wake time, mode, and special rotation badges (`HOME WORKOUT`, `HAIR WASH`, `SERUM`, tasks).
-- [x] **Lean 17-Habit Routine (`src/data/defaultHabits.ts`):** Mode-filtered (`holiday` vs `college`) with exact step-by-step micro-checklists.
+## Milestone 6: Solstice Atmospheric Luxury UI & Grounded Indian 19yo Lifestyle (DONE)
+- [x] **Circadian Atmospheric OLED UI (`src/ui/theme.css`, `src/App.tsx`):** Adaptive ambient top glow & accent shifting naturally across Dawn (warm sunrise amber), Day (crisp clear sky), Dusk (terracotta sunset), and Night (serene moonlight indigo) — pure CSS gradients, zero `backdrop-filter: blur()`.
+- [x] **Premium `Now` Experience (`src/ui/TodayTab.tsx`):** Minimal visual Rhythm Dot Flow bar, luminous 30px squircle Hero Focus Card with 58px tinted icon medallion, highlighted next micro-step, daily grounding whisper, and time-gated Night Wrap & Tomorrow Brief.
+- [x] **Researched Indian Dinacharya + 19yo Lifestyle Routine (`src/data/defaultHabits.ts`):** Warm water & 10s gratitude before phone, Morning Sunlight Walk + Surya Namaskar + Anulom Vilom pranayama + 2m stillness, tongue cleaning + grooming rotations, phone-free oats & home lunch, BSc deep study, Mon/Thu home workout / rest-day walk, phone-free Family Dinner + post-meal stroll, bounded unwind, and night reflection + sleep hygiene.
+- [x] **Exact Per-Habit Android Reminders (`src/native/bridge.ts`):** Schedules clean individual native local notifications at each habit's exact clock slot + timed tasks.
 
 ## Stack
 - React 18 · TypeScript 5.7 · Vite 6 · Vitest 3 · Capacitor 7 (cloud APK)

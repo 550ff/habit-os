@@ -1,28 +1,37 @@
 /* =============================================================
-   Habit OS v5 — Single-Focus Big-Text OLED Monochrome
+   Habit OS v6 — Solstice Atmospheric Luxury iOS OLED UI
+   Circadian ambient glow + warm obsidian depth + big refined type
    Zero backdrop-filter: blur() (120Hz Android + Intel HD 2000 safe)
    ============================================================= */
 
 :root {
-  --bg: #000000;
-  --surface-1: #0c0c0f;
-  --surface-2: #17171b;
-  --surface-3: #222228;
-  --sep: rgba(255, 255, 255, 0.08);
-  --border: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.24);
-  --spec: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
-  --card-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.1), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --bg: #050507;
+  --surface-1: #0f0f14;
+  --surface-2: #181821;
+  --surface-3: #23232f;
+  --sep: rgba(255, 255, 255, 0.075);
+  --border: rgba(255, 255, 255, 0.095);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --spec: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  --card-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.11), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 12px 30px rgba(0, 0, 0, 0.45);
 
-  --ink: #ffffff;
-  --ink-2: #e0e0e5;
-  --muted: #9a9aa2;
-  --muted-2: #63636a;
+  --ink: #faf9f6;
+  --ink-2: #e2e1e8;
+  --muted: #9898a6;
+  --muted-2: #60606d;
 
-  --heat-0: #17171b;
-  --heat-1: #4d4d54;
-  --heat-2: #a7a7ad;
-  --heat-3: #ffffff;
+  /* Adaptive Circadian Accents (default: Night Moonlight) */
+  --accent: #b4beff;
+  --accent-soft: rgba(165, 180, 252, 0.14);
+  --accent-border: rgba(180, 190, 255, 0.34);
+  --aurora-a: rgba(139, 147, 248, 0.19);
+  --aurora-b: rgba(79, 70, 229, 0.08);
+  --card-sheen: linear-gradient(155deg, rgba(165, 180, 252, 0.13) 0%, rgba(16, 16, 23, 0.96) 46%, #0d0d13 100%);
+
+  --heat-0: #181821;
+  --heat-1: #484a5e;
+  --heat-2: #8a92bf;
+  --heat-3: #e8ecff;
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text',
     'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -32,17 +41,47 @@
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
   --dur-fast: 160ms;
-  --dur-med: 260ms;
-  --dur-slow: 420ms;
+  --dur-med: 280ms;
+  --dur-slow: 440ms;
 
-  --radius-xs: 8px;
-  --radius-sm: 13px;
-  --radius-md: 19px;
-  --radius-lg: 24px;
+  --radius-xs: 9px;
+  --radius-sm: 14px;
+  --radius-md: 20px;
+  --radius-lg: 26px;
   --radius-pill: 999px;
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Dawn / Early Morning (5 AM – 10 AM): Warm Sunrise Amber */
+[data-atmosphere='dawn'] {
+  --accent: #f7c382;
+  --accent-soft: rgba(247, 195, 130, 0.15);
+  --accent-border: rgba(247, 195, 130, 0.36);
+  --aurora-a: rgba(245, 169, 98, 0.21);
+  --aurora-b: rgba(234, 88, 12, 0.08);
+  --card-sheen: linear-gradient(155deg, rgba(247, 195, 130, 0.14) 0%, rgba(18, 16, 18, 0.96) 46%, #0e0d10 100%);
+}
+
+/* Day / Deep Study (10 AM – 4 PM): Crisp Clear Sky */
+[data-atmosphere='day'] {
+  --accent: #9bd0ff;
+  --accent-soft: rgba(155, 208, 255, 0.14);
+  --accent-border: rgba(155, 208, 255, 0.34);
+  --aurora-a: rgba(147, 197, 253, 0.18);
+  --aurora-b: rgba(56, 189, 248, 0.07);
+  --card-sheen: linear-gradient(155deg, rgba(155, 208, 255, 0.12) 0%, rgba(15, 17, 22, 0.96) 46%, #0c0d12 100%);
+}
+
+/* Dusk / Movement & Evening (4 PM – 9 PM): Warm Terracotta Sunset */
+[data-atmosphere='dusk'] {
+  --accent: #f9b292;
+  --accent-soft: rgba(249, 178, 146, 0.15);
+  --accent-border: rgba(249, 178, 146, 0.36);
+  --aurora-a: rgba(249, 146, 107, 0.2);
+  --aurora-b: rgba(217, 119, 6, 0.08);
+  --card-sheen: linear-gradient(155deg, rgba(249, 178, 146, 0.14) 0%, rgba(18, 15, 18, 0.96) 46%, #0e0d11 100%);
 }
 
 *,
@@ -60,7 +99,7 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 16px;
-  line-height: 1.38;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overscroll-behavior: none;
@@ -97,7 +136,7 @@ button {
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
-  outline: 1.5px solid #ffffff;
+  outline: 1.5px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -115,13 +154,12 @@ textarea:focus-visible {
   color: var(--muted);
 }
 
-/* Subtle matte film-grain texture */
 .grain-overlay {
   position: fixed;
   inset: 0;
   z-index: 95;
   pointer-events: none;
-  opacity: 0.02;
+  opacity: 0.018;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
   background-repeat: repeat;
 }
@@ -130,7 +168,7 @@ textarea:focus-visible {
   min-height: 100dvh;
   display: flex;
   justify-content: center;
-  background: #000000;
+  background: var(--bg);
 }
 
 .phone-shell {
@@ -141,15 +179,36 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  overflow-x: hidden;
+}
+
+/* Soft Circadian Top Ambient Aura (pure CSS gradient, zero blur cost) */
+.ambient-aurora {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 360px;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 85% 60% at 50% -10%, var(--aurora-a) 0%, transparent 70%),
+    radial-gradient(circle at 85% 15%, var(--aurora-b) 0%, transparent 55%);
+}
+
+.ios-header,
+.app-main {
+  position: relative;
+  z-index: 1;
 }
 
 @media (min-width: 520px) {
   .app-viewport {
-    background: #050507;
+    background: #020204;
   }
 
   .phone-shell {
-    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.11);
   }
 }
 
@@ -161,7 +220,6 @@ textarea:focus-visible {
   display: flex;
   justify-content: center;
   padding: calc(8px + var(--safe-top)) 16px 0;
-  background: linear-gradient(180deg, #000000 72%, rgba(0, 0, 0, 0));
   pointer-events: none;
 }
 
@@ -173,8 +231,8 @@ textarea:focus-visible {
   gap: 10px;
   padding: 8px 12px 8px 15px;
   border-radius: var(--radius-pill);
-  background: #141418;
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 12px 30px rgba(0, 0, 0, 0.85);
+  background: #14141c;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2), 0 0 0 0.5px var(--accent-border), 0 14px 34px rgba(0, 0, 0, 0.85);
   overflow: hidden;
   max-width: 330px;
   animation: island-pop 280ms var(--ease-ios) both;
@@ -208,7 +266,7 @@ textarea:focus-visible {
 
 .island-dot.is-live,
 .island-dot.is-done {
-  background: #ffffff;
+  background: var(--accent);
 }
 
 .island-dot.is-live {
@@ -222,13 +280,13 @@ textarea:focus-visible {
   }
   50% {
     opacity: 0.45;
-    transform: scale(0.82);
+    transform: scale(0.8);
   }
 }
 
 .island-title {
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 650;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -239,7 +297,7 @@ textarea:focus-visible {
 .island-clock {
   font-size: 13.5px;
   font-weight: 700;
-  color: var(--ink);
+  color: var(--accent);
   letter-spacing: -0.02em;
 }
 
@@ -247,8 +305,8 @@ textarea:focus-visible {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -261,36 +319,36 @@ textarea:focus-visible {
   right: 14px;
   bottom: 0;
   height: 2px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .island-progress-fill {
   height: 100%;
   width: 100%;
-  background: #ffffff;
+  background: var(--accent);
   transform-origin: left center;
   transition: transform 350ms linear;
 }
 
-/* ===================== Large Display Header ===================== */
+/* ===================== Flagship Large Display Header ===================== */
 .ios-header {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  padding: calc(16px + var(--safe-top)) 18px 10px;
+  padding: calc(18px + var(--safe-top)) 20px 10px;
 }
 
 .ios-header-left {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 
 .ios-header-kicker {
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 550;
   color: var(--muted);
   letter-spacing: -0.005em;
   white-space: nowrap;
@@ -300,10 +358,10 @@ textarea:focus-visible {
 
 .ios-header-title {
   margin: 0;
-  font-size: 36px;
+  font-size: 38px;
   font-weight: 700;
-  letter-spacing: -0.04em;
-  line-height: 1.04;
+  letter-spacing: -0.042em;
+  line-height: 1.02;
   color: var(--ink);
 }
 
@@ -318,7 +376,7 @@ textarea:focus-visible {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: var(--surface-2);
+  background: rgba(255, 255, 255, 0.075);
   box-shadow: var(--spec), 0 0 0 0.5px var(--border);
   color: var(--ink);
   display: inline-flex;
@@ -354,10 +412,10 @@ textarea:focus-visible {
   color: var(--ink);
 }
 
-/* ===================== Main Scroll Stage ===================== */
+/* ===================== Main Stage ===================== */
 .app-main {
   flex: 1;
-  padding: 6px 16px calc(116px + var(--safe-bottom));
+  padding: 6px 18px calc(118px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -381,7 +439,6 @@ textarea:focus-visible {
   }
 }
 
-/* ===================== Smooth CSS Grid Accordion ===================== */
 .accordion-wrap {
   display: grid;
   grid-template-rows: 0fr;
@@ -399,16 +456,16 @@ textarea:focus-visible {
   min-height: 0;
 }
 
-/* ===================== v5 Single-Focus NOW Stage ===================== */
+/* ===================== Flagship NOW Stage ===================== */
 .now-stage {
-  gap: 14px;
+  gap: 15px;
 }
 
 .now-meta-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 
 .mode-pill {
@@ -418,8 +475,8 @@ textarea:focus-visible {
   min-height: 36px;
   padding: 0 13px;
   border-radius: var(--radius-pill);
-  background: var(--surface-1);
-  box-shadow: var(--card-shadow);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: var(--spec), 0 0 0 0.5px var(--border);
   font-size: 12.5px;
   font-weight: 650;
   color: var(--ink-2);
@@ -434,32 +491,70 @@ textarea:focus-visible {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--accent);
 }
 
-.now-progress-text {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--muted);
+/* Minimal Visual Rhythm Dots */
+.flow-dots {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-/* Single Active Focus Card */
+.flow-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.16);
+  transition: width 260ms var(--ease-ios), background 240ms;
+}
+
+.flow-dot.is-done {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.flow-dot.is-current {
+  width: 18px;
+  background: var(--accent);
+}
+
+/* Living Hero Focus Card */
 .focus-card {
-  padding: 22px 18px 18px;
-  border-radius: 28px;
-  background: #101015;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 46px rgba(0, 0, 0, 0.72);
+  position: relative;
+  overflow: hidden;
+  padding: 22px 20px 20px;
+  border-radius: 30px;
+  background: var(--card-sheen);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14),
+    0 24px 54px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 17px;
 }
 
 .focus-card.is-live {
-  background: linear-gradient(180deg, #181820 0%, #0e0e13 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.22), 0 22px 52px rgba(0, 0, 0, 0.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 0 0 1px var(--accent-border),
+    0 26px 58px rgba(0, 0, 0, 0.78);
+}
+
+.focus-card-glow {
+  position: absolute;
+  top: -40px;
+  right: -30px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent-soft) 0%, transparent 72%);
+  pointer-events: none;
 }
 
 .focus-card-top {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -473,34 +568,51 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.live-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: pulse-dot 1.7s ease-in-out infinite;
+}
+
+.live-pulse-dot.is-dim {
+  background: var(--muted);
+  animation: none;
+}
+
 .focus-kicker {
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--ink-2);
+  letter-spacing: 0.09em;
+  color: var(--accent);
 }
 
 .focus-clock-chip {
   font-size: 12px;
   font-weight: 700;
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.08);
   color: var(--ink);
 }
 
 .focus-card-head {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 15px;
 }
 
 .focus-icon-box {
-  width: 54px;
-  height: 54px;
-  border-radius: 17px;
-  background: #ffffff;
-  color: #000000;
+  width: 58px;
+  height: 58px;
+  border-radius: 19px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.24), 0 0 0 0.5px var(--accent-border);
+  color: var(--accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -520,8 +632,8 @@ textarea:focus-visible {
   font-size: 27px;
   font-weight: 700;
   letter-spacing: -0.035em;
-  line-height: 1.1;
-  color: #ffffff;
+  line-height: 1.09;
+  color: var(--ink);
 }
 
 .focus-subtitle {
@@ -533,6 +645,8 @@ textarea:focus-visible {
 }
 
 .focus-badges {
+  position: relative;
+  z-index: 1;
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
@@ -540,10 +654,10 @@ textarea:focus-visible {
 
 .focus-hydration-btn {
   width: 100%;
-  padding: 13px 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 0.5px solid var(--border-strong);
+  padding: 14px 15px;
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 0.5px solid var(--accent-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -561,6 +675,25 @@ textarea:focus-visible {
   height: 10px;
 }
 
+.focus-steps-wrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.focus-steps-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+  padding: 0 2px;
+}
+
 .focus-steps {
   display: flex;
   flex-direction: column;
@@ -569,16 +702,16 @@ textarea:focus-visible {
 
 .focus-step-item {
   width: 100%;
-  min-height: 50px;
-  padding: 10px 13px;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  min-height: 52px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.042);
+  border: 0.5px solid rgba(255, 255, 255, 0.075);
   display: flex;
   align-items: center;
   gap: 12px;
   text-align: left;
-  transition: transform var(--dur-fast) var(--ease-spring), opacity var(--dur-fast), border-color var(--dur-fast);
+  transition: transform var(--dur-fast) var(--ease-spring), opacity var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
 }
 
 .focus-step-item:active {
@@ -586,20 +719,20 @@ textarea:focus-visible {
 }
 
 .focus-step-item.is-current-step {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.085);
+  border-color: var(--accent-border);
 }
 
 .focus-step-item.is-checked {
-  opacity: 0.48;
+  opacity: 0.44;
 }
 
 .focus-step-text {
   flex: 1;
   min-width: 0;
   font-size: 15.5px;
-  font-weight: 500;
-  line-height: 1.3;
+  font-weight: 520;
+  line-height: 1.32;
   color: var(--ink);
 }
 
@@ -616,14 +749,60 @@ textarea:focus-visible {
 }
 
 .focus-primary-actions {
+  position: relative;
+  z-index: 1;
   display: flex;
   gap: 10px;
   margin-top: 2px;
 }
 
-.focus-secondary-actions {
-  display: flex;
+.hero-btn-primary {
+  flex: 1.45;
+  min-height: 56px;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: #060609;
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  transition: transform var(--dur-fast) var(--ease-spring), opacity var(--dur-fast);
+}
+
+.hero-btn-primary:active {
+  transform: scale(0.96);
+  opacity: 0.9;
+}
+
+.hero-btn-secondary {
+  flex: 1;
+  min-height: 56px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.09);
+  border: 0.5px solid var(--border-strong);
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 7px;
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.hero-btn-secondary:active {
+  transform: scale(0.96);
+}
+
+.focus-secondary-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
 }
 
 .soft-pill-btn {
@@ -631,11 +810,11 @@ textarea:focus-visible {
   min-height: 40px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.06);
-  border: 0.5px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.05);
+  border: 0.5px solid rgba(255, 255, 255, 0.09);
   color: var(--ink-2);
-  font-size: 12.5px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -652,35 +831,46 @@ textarea:focus-visible {
   color: var(--muted);
 }
 
-/* Single Quiet Up-Next Strip */
-.up-next-strip {
+/* Single Quiet Up-Next Floating Card */
+.up-next-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 13px 16px;
-  border-radius: var(--radius-md);
+  gap: 13px;
+  padding: 14px 16px;
+  border-radius: 22px;
   background: var(--surface-1);
   box-shadow: var(--card-shadow);
 }
 
-.up-next-tag {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--muted);
+.up-next-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.up-next-time {
-  font-size: 13px;
+.up-next-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.up-next-kicker {
+  font-size: 11px;
   font-weight: 700;
-  color: var(--ink-2);
-  flex-shrink: 0;
+  letter-spacing: 0.07em;
+  color: var(--muted);
 }
 
 .up-next-title {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -689,23 +879,24 @@ textarea:focus-visible {
 
 /* Day Complete Calm Card */
 .day-done-card {
-  padding: 32px 22px;
-  border-radius: 28px;
-  background: var(--surface-1);
+  padding: 36px 22px;
+  border-radius: 30px;
+  background: var(--card-sheen);
   box-shadow: var(--card-shadow);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 10px;
+  gap: 11px;
 }
 
 .day-done-icon {
-  width: 58px;
-  height: 58px;
+  width: 62px;
+  height: 62px;
   border-radius: 50%;
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
+  color: var(--accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -713,28 +904,28 @@ textarea:focus-visible {
 
 .day-done-title {
   margin: 4px 0 0;
-  font-size: 24px;
+  font-size: 25px;
   font-weight: 700;
   letter-spacing: -0.03em;
 }
 
 .day-done-sub {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 15px;
   color: var(--muted);
   max-width: 280px;
   line-height: 1.45;
 }
 
-/* Time-Gated Night Summary & Tomorrow Brief Card */
+/* Time-Gated Night Summary & Tomorrow Brief */
 .night-brief-card {
-  padding: 18px 16px;
-  border-radius: var(--radius-lg);
+  padding: 19px 18px;
+  border-radius: 26px;
   background: var(--surface-1);
   box-shadow: var(--card-shadow);
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 14px;
 }
 
 .night-brief-head {
@@ -748,7 +939,7 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--ink);
 }
@@ -756,19 +947,19 @@ textarea:focus-visible {
 .night-score-pill {
   font-size: 12px;
   font-weight: 700;
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--ink);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .night-tomorrow-box {
-  padding: 14px;
-  border-radius: 16px;
+  padding: 15px;
+  border-radius: 18px;
   background: var(--surface-2);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
 .night-tomorrow-top {
@@ -781,7 +972,7 @@ textarea:focus-visible {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   color: var(--muted);
 }
 
@@ -797,7 +988,7 @@ textarea:focus-visible {
 }
 
 .night-tomorrow-main strong {
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -807,10 +998,18 @@ textarea:focus-visible {
   color: var(--muted);
 }
 
+.grounding-whisper {
+  margin: 4px 8px 0;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted-2);
+  letter-spacing: -0.005em;
+}
+
 .quiet-footer-wrap {
   display: flex;
   justify-content: center;
-  padding-top: 2px;
 }
 
 .quiet-footer-btn {
@@ -818,7 +1017,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 6px;
   min-height: 40px;
-  padding: 0 15px;
+  padding: 0 16px;
   border-radius: var(--radius-pill);
   color: var(--muted);
   font-size: 13.5px;
@@ -830,67 +1029,12 @@ textarea:focus-visible {
   color: var(--ink);
 }
 
-.live-pulse-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #ffffff;
-  flex-shrink: 0;
-  animation: pulse-dot 1.7s ease-in-out infinite;
-}
-
-.live-pulse-dot.is-dim {
-  background: var(--muted);
-  animation: none;
-}
-
-.hero-btn-primary {
-  flex: 1.4;
-  min-height: 54px;
-  border-radius: var(--radius-pill);
-  background: #ffffff;
-  color: #000000;
-  font-size: 16.5px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transition: transform var(--dur-fast) var(--ease-spring), opacity var(--dur-fast);
-}
-
-.hero-btn-primary:active {
-  transform: scale(0.96);
-  opacity: 0.9;
-}
-
-.hero-btn-secondary {
-  flex: 1;
-  min-height: 54px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.11);
-  border: 0.5px solid var(--border-strong);
-  color: #ffffff;
-  font-size: 15.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  transition: transform var(--dur-fast) var(--ease-spring);
-}
-
-.hero-btn-secondary:active {
-  transform: scale(0.96);
-}
-
-/* ===================== Sliding iOS Segmented Control ===================== */
+/* ===================== Sliding Segmented Control ===================== */
 .ios-segmented {
   position: relative;
   display: grid;
   padding: 3.5px;
-  border-radius: 15px;
+  border-radius: 16px;
   background: var(--surface-2);
   box-shadow: inset 0 0 0 0.5px var(--border);
 }
@@ -900,8 +1044,8 @@ textarea:focus-visible {
   top: 3.5px;
   bottom: 3.5px;
   left: 3.5px;
-  border-radius: 11.5px;
-  background: #ffffff;
+  border-radius: 12.5px;
+  background: var(--ink);
   transition: transform 250ms var(--ease-ios);
   pointer-events: none;
 }
@@ -918,7 +1062,7 @@ textarea:focus-visible {
 }
 
 .ios-segmented-btn.is-selected {
-  color: #000000;
+  color: #060609;
 }
 
 /* ===================== iOS Switch ===================== */
@@ -927,13 +1071,13 @@ textarea:focus-visible {
   width: 50px;
   height: 30px;
   border-radius: var(--radius-pill);
-  background: #2c2c34;
+  background: #2b2b36;
   flex-shrink: 0;
   transition: background 220ms var(--ease-ios);
 }
 
 .ios-switch.is-on {
-  background: #ffffff;
+  background: var(--accent);
 }
 
 .ios-switch-thumb {
@@ -943,25 +1087,24 @@ textarea:focus-visible {
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: #8e8e96;
+  background: #9696a4;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   transition: transform 240ms var(--ease-ios), background 220ms;
 }
 
 .ios-switch.is-on .ios-switch-thumb {
   transform: translateX(20px);
-  background: #000000;
+  background: #060609;
 }
 
-/* ===================== Shared Ribbon & Inset Groups ===================== */
+/* ===================== Shared Surfaces & Components ===================== */
 .day-ribbon-bar {
   position: relative;
   height: 10px;
   border-radius: var(--radius-pill);
-  background: #1d1d22;
+  background: #1d1d26;
   display: flex;
   gap: 2.5px;
-  overflow: visible;
 }
 
 .day-ribbon-bar.is-tall {
@@ -1008,7 +1151,6 @@ textarea:focus-visible {
   color: var(--muted);
 }
 
-/* ===================== Rows, Badges, Checkboxes ===================== */
 .task-row-shell {
   position: relative;
   overflow: hidden;
@@ -1038,33 +1180,28 @@ textarea:focus-visible {
   border-radius: 50%;
 }
 
-.ios-check-hit:active .ios-check-circle {
-  transform: scale(0.84);
-}
-
 .ios-check-circle {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 1.75px solid rgba(255, 255, 255, 0.34);
+  border: 1.75px solid rgba(255, 255, 255, 0.32);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: transparent;
-  color: #000000;
+  color: #060609;
   transition: transform var(--dur-fast) var(--ease-spring), background var(--dur-fast), border-color var(--dur-fast);
 }
 
 .ios-check-circle.is-done {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #000000;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #060609;
 }
 
 .habit-icon-badge {
   width: 40px;
   height: 40px;
-  border-radius: 12px;
+  border-radius: 13px;
   background: var(--surface-2);
   box-shadow: var(--spec);
   color: var(--ink);
@@ -1075,8 +1212,8 @@ textarea:focus-visible {
 }
 
 .habit-icon-badge.is-task {
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .habit-icon-badge.is-sm {
@@ -1130,7 +1267,7 @@ textarea:focus-visible {
 .mini-progress-fill {
   height: 100%;
   width: 100%;
-  background: #ffffff;
+  background: var(--accent);
   transform-origin: left center;
   transition: transform var(--dur-slow) var(--ease-ios);
 }
@@ -1140,17 +1277,23 @@ textarea:focus-visible {
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 3px 7px;
+  border-radius: 7px;
   border: 0.5px solid var(--border-strong);
   color: var(--ink-2);
   text-transform: uppercase;
 }
 
 .micro-badge.is-solid {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #060609;
+}
+
+.micro-badge.is-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 
 .droplet-segments {
@@ -1162,12 +1305,12 @@ textarea:focus-visible {
   width: 28px;
   height: 8px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.14);
   transition: background 180ms var(--ease-spring);
 }
 
 .droplet-seg.is-filled {
-  background: #ffffff;
+  background: var(--accent);
 }
 
 .ios-play-pill {
@@ -1187,7 +1330,7 @@ textarea:focus-visible {
 .ios-habit-drawer {
   padding: 12px 14px 14px;
   border-top: 0.5px solid var(--sep);
-  background: #101014;
+  background: #12121a;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1212,14 +1355,14 @@ textarea:focus-visible {
 }
 
 .step-check-row.is-checked {
-  opacity: 0.52;
+  opacity: 0.5;
 }
 
 .step-box {
   width: 24px;
   height: 24px;
   border-radius: 8px;
-  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
@@ -1230,15 +1373,20 @@ textarea:focus-visible {
 }
 
 .step-box.is-hero {
-  width: 26px;
-  height: 26px;
+  width: 27px;
+  height: 27px;
   border-radius: 9px;
 }
 
+.step-box.is-next-box {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .step-box.is-checked {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #000000;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #060609;
 }
 
 .step-label {
@@ -1276,7 +1424,7 @@ textarea:focus-visible {
 
 /* ===================== Tasks Tab ===================== */
 .quick-task-card {
-  padding: 14px;
+  padding: 15px;
   border-radius: var(--radius-lg);
   background: var(--surface-1);
   box-shadow: var(--card-shadow);
@@ -1297,7 +1445,7 @@ textarea:focus-visible {
   border-radius: 14px;
   background: var(--surface-2);
   box-shadow: var(--spec), 0 0 0 0.5px var(--border-strong);
-  color: #ffffff;
+  color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1305,8 +1453,8 @@ textarea:focus-visible {
 }
 
 .inline-add-btn.is-solid {
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
   box-shadow: none;
 }
 
@@ -1325,7 +1473,7 @@ textarea:focus-visible {
 .text-link-btn {
   font-size: 13.5px;
   font-weight: 650;
-  color: #ffffff;
+  color: var(--accent);
   padding: 4px 6px;
 }
 
@@ -1336,7 +1484,7 @@ textarea:focus-visible {
 }
 
 .empty-state-card {
-  padding: 28px 20px;
+  padding: 30px 20px;
   border-radius: var(--radius-lg);
   background: var(--surface-1);
   box-shadow: var(--card-shadow);
@@ -1357,7 +1505,7 @@ textarea:focus-visible {
   font-size: 14px;
   color: var(--muted);
   max-width: 300px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 /* ===================== Check-In Sheet Items ===================== */
@@ -1421,8 +1569,8 @@ textarea:focus-visible {
 }
 
 .mini-action-btn.is-solid {
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent);
+  color: #060609;
   box-shadow: none;
 }
 
@@ -1451,9 +1599,9 @@ textarea:focus-visible {
 }
 
 .stat-label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -1484,12 +1632,12 @@ textarea:focus-visible {
 }
 
 .delta-chip.is-positive {
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .card-panel {
-  padding: 16px;
+  padding: 17px;
   border-radius: var(--radius-lg);
   background: var(--surface-1);
   box-shadow: var(--card-shadow);
@@ -1506,9 +1654,9 @@ textarea:focus-visible {
 }
 
 .panel-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--ink);
 }
@@ -1559,12 +1707,12 @@ textarea:focus-visible {
 .week-chart-fill {
   width: 100%;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.56);
   transition: height 420ms var(--ease-ios);
 }
 
 .week-chart-col.is-today .week-chart-fill {
-  background: #ffffff;
+  background: var(--accent);
 }
 
 .week-chart-day {
@@ -1574,7 +1722,7 @@ textarea:focus-visible {
 }
 
 .week-chart-col.is-today .week-chart-day {
-  color: #ffffff;
+  color: var(--accent);
 }
 
 .split-bar {
@@ -1586,9 +1734,9 @@ textarea:focus-visible {
   gap: 2px;
 }
 
-.split-seg.is-done { background: #ffffff; }
-.split-seg.is-low { background: #7f7f86; }
-.split-seg.is-missed { background: #232329; }
+.split-seg.is-done { background: var(--accent); }
+.split-seg.is-low { background: rgba(255, 255, 255, 0.45); }
+.split-seg.is-missed { background: #23232f; }
 
 .split-legend {
   display: flex;
@@ -1616,9 +1764,9 @@ textarea:focus-visible {
   border-radius: 50%;
 }
 
-.split-dot.is-done { background: #ffffff; }
-.split-dot.is-low { background: #7f7f86; }
-.split-dot.is-missed { background: #2c2c34; }
+.split-dot.is-done { background: var(--accent); }
+.split-dot.is-low { background: rgba(255, 255, 255, 0.45); }
+.split-dot.is-missed { background: #2c2c38; }
 
 .heatmap-aligned-outer {
   display: flex;
@@ -1684,10 +1832,10 @@ textarea:focus-visible {
 .heatmap-cell.level-0 { background: var(--heat-0); }
 .heatmap-cell.level-1 { background: var(--heat-1); }
 .heatmap-cell.level-2 { background: var(--heat-2); }
-.heatmap-cell.level-3 { background: var(--heat-3); }
+.heatmap-cell.level-3 { background: var(--accent); }
 
 .heatmap-cell.is-selected {
-  outline: 1.5px solid #ffffff;
+  outline: 1.5px solid var(--ink);
   outline-offset: 1px;
 }
 
@@ -1749,7 +1897,7 @@ textarea:focus-visible {
 .adherence-fill {
   height: 100%;
   width: 100%;
-  background: #ffffff;
+  background: var(--accent);
   border-radius: var(--radius-pill);
   transform-origin: left center;
   transition: transform var(--dur-slow) var(--ease-ios);
@@ -1859,7 +2007,7 @@ textarea:focus-visible {
 .distribution-summary {
   font-size: 13px;
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--accent);
 }
 
 .schedule-inputs-grid {
@@ -2071,8 +2219,8 @@ textarea:focus-visible {
   min-height: 54px;
   padding: 0 22px;
   border-radius: var(--radius-pill);
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.015em;
@@ -2122,7 +2270,7 @@ textarea:focus-visible {
   position: fixed;
   inset: 0;
   z-index: 70;
-  background: rgba(0, 0, 0, 0.88);
+  background: rgba(3, 3, 6, 0.88);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -2139,10 +2287,10 @@ textarea:focus-visible {
   max-width: 480px;
   max-height: 92dvh;
   overflow-y: auto;
-  background: #101014;
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), 0 -10px 44px rgba(0, 0, 0, 0.72);
+  background: #111118;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), 0 -10px 44px rgba(0, 0, 0, 0.78);
   border-radius: 30px 30px 0 0;
-  padding: 14px 16px calc(26px + var(--safe-bottom));
+  padding: 14px 18px calc(26px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 15px;
@@ -2164,7 +2312,7 @@ textarea:focus-visible {
   width: 40px;
   height: 4.5px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.26);
   margin: 0 auto 2px;
 }
 
@@ -2234,7 +2382,8 @@ textarea:focus-visible {
   width: 22px;
   height: 22px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 11.5px;
   font-weight: 700;
   display: inline-flex;
@@ -2270,8 +2419,8 @@ textarea:focus-visible {
 }
 
 .icon-choice-btn.is-selected {
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent);
+  color: #060609;
 }
 
 .window-pill-grid {
@@ -2301,8 +2450,8 @@ textarea:focus-visible {
 }
 
 .choice-pill.is-selected {
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
 }
 
 .preset-row {
@@ -2322,8 +2471,8 @@ textarea:focus-visible {
 }
 
 .mini-preset-pill.is-selected {
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
 }
 
 .weekday-chips {
@@ -2343,8 +2492,8 @@ textarea:focus-visible {
 }
 
 .day-chip.is-selected {
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent);
+  color: #060609;
 }
 
 .status-banner {
@@ -2427,8 +2576,8 @@ textarea:focus-visible {
   width: 100%;
   padding: 15px;
   border-radius: var(--radius-md);
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
   display: flex;
   align-items: center;
   gap: 13px;
@@ -2437,7 +2586,7 @@ textarea:focus-visible {
 
 .quick-hero-btn.is-subtle {
   background: var(--surface-2);
-  color: #ffffff;
+  color: var(--ink);
   box-shadow: var(--spec), 0 0 0 0.5px var(--border-strong);
 }
 
@@ -2453,7 +2602,8 @@ textarea:focus-visible {
 }
 
 .quick-hero-btn.is-subtle .quick-hero-icon {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .quick-hero-copy {
@@ -2496,7 +2646,7 @@ textarea:focus-visible {
   position: fixed;
   inset: 0;
   z-index: 85;
-  background: #000000;
+  background: #040407;
   display: flex;
   justify-content: center;
   animation: fade-in var(--dur-med) var(--ease-ios) both;
@@ -2524,7 +2674,7 @@ textarea:focus-visible {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.14em;
-  color: var(--muted);
+  color: var(--accent);
 }
 
 .timer-center {
@@ -2544,16 +2694,26 @@ textarea:focus-visible {
   justify-content: center;
 }
 
+.timer-halo {
+  position: absolute;
+  inset: -24px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent-soft) 0%, transparent 66%);
+  pointer-events: none;
+}
+
 .timer-ring-box.is-breathing {
-  animation: timer-breathe 3.6s ease-in-out infinite;
+  animation: timer-breathe 3.8s ease-in-out infinite;
 }
 
 @keyframes timer-breathe {
   0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.02); }
+  50% { transform: scale(1.022); }
 }
 
 .timer-ring-svg {
+  position: relative;
+  z-index: 1;
   width: 272px;
   height: 272px;
   transform: rotate(-90deg);
@@ -2561,6 +2721,7 @@ textarea:focus-visible {
 
 .timer-digits {
   position: absolute;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2588,7 +2749,7 @@ textarea:focus-visible {
 }
 
 .timer-title {
-  font-size: 23px;
+  font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.025em;
 }
@@ -2601,9 +2762,10 @@ textarea:focus-visible {
 
 .timer-active-step {
   margin-top: 4px;
-  padding: 8px 13px;
+  padding: 8px 14px;
   border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
   font-size: 13.5px;
   color: var(--ink);
 }
@@ -2626,8 +2788,8 @@ textarea:focus-visible {
 }
 
 .preset-pill.is-active {
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
 }
 
 .timer-controls {
@@ -2669,12 +2831,12 @@ textarea:focus-visible {
   z-index: 90;
   padding: 10px 18px;
   border-radius: var(--radius-pill);
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
   white-space: nowrap;
   animation: toast-in 220ms var(--ease-ios) both;
 }
@@ -2699,7 +2861,7 @@ textarea:focus-visible {
   z-index: 50;
   display: flex;
   justify-content: center;
-  padding: 0 14px calc(14px + var(--safe-bottom));
+  padding: 0 16px calc(15px + var(--safe-bottom));
   pointer-events: none;
 }
 
@@ -2709,7 +2871,7 @@ textarea:focus-visible {
   max-width: 440px;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
 }
 
 .bottom-dock {
@@ -2719,8 +2881,8 @@ textarea:focus-visible {
   gap: 3px;
   padding: 5px;
   border-radius: var(--radius-pill);
-  background: #131317;
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), 0 0 0 0.5px rgba(255, 255, 255, 0.13), 0 16px 38px rgba(0, 0, 0, 0.85);
+  background: #12121a;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 18px 40px rgba(0, 0, 0, 0.88);
 }
 
 .dock-btn {
@@ -2742,21 +2904,21 @@ textarea:focus-visible {
 }
 
 .dock-btn.is-active {
-  background: #ffffff;
-  color: #000000;
+  background: var(--ink);
+  color: #060609;
 }
 
 .dock-fab {
   width: 58px;
   height: 58px;
   border-radius: 50%;
-  background: #ffffff;
-  color: #000000;
+  background: var(--accent);
+  color: #060609;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.82);
   transition: transform var(--dur-fast) var(--ease-spring);
 }
 

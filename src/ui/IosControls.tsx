@@ -43,7 +43,7 @@ export function SegmentedControl<T extends string>({
         className="ios-segmented-thumb"
         aria-hidden="true"
         style={{
-          width: `calc((100% - 6px) / ${count})`,
+          width: `calc((100% - 7px) / ${count})`,
           transform: `translateX(${activeIdx * 100}%)`,
         }}
       />
@@ -127,7 +127,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="rgba(255,255,255,0.14)"
+          stroke="rgba(255,255,255,0.11)"
           strokeWidth={stroke}
         />
         <circle
@@ -135,7 +135,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="#ffffff"
+          stroke="var(--accent)"
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={c}
@@ -204,7 +204,7 @@ export const WeekStrip: React.FC<WeekStripProps> = ({
                   stroke={
                     day.isSelected
                       ? 'rgba(0,0,0,0.18)'
-                      : 'rgba(255,255,255,0.13)'
+                      : 'rgba(255,255,255,0.12)'
                   }
                   strokeWidth="2.5"
                 />
@@ -214,14 +214,11 @@ export const WeekStrip: React.FC<WeekStripProps> = ({
                     cy="18"
                     r={ringR}
                     fill="none"
-                    stroke={day.isSelected ? '#000000' : '#ffffff'}
+                    stroke={day.isSelected ? '#000000' : 'var(--accent)'}
                     strokeWidth="2.5"
                     strokeLinecap="round"
                     strokeDasharray={ringC}
                     strokeDashoffset={ringOffset}
-                    style={{
-                      transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)',
-                    }}
                   />
                 )}
               </svg>
