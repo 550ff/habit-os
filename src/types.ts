@@ -7,15 +7,19 @@ export type WindowId =
 
 export type CompletionStatus = 'none' | 'low' | 'done';
 
-export type TabId = 'today' | 'tasks' | 'stats' | 'routine';
+export type TabId = 'now' | 'rank' | 'core';
 
 export type HapticStyle = 'light' | 'medium' | 'success';
-
-export type TaskPriority = 'high' | 'normal' | 'low';
 
 export type ScheduleMode = 'holiday' | 'college';
 
 export type ScheduleModePref = 'auto' | ScheduleMode;
+
+export type UnlockLevel = 1 | 2 | 3 | 4 | 5;
+
+export type DailyRank = 'S' | 'A' | 'B' | 'C' | 'D';
+
+export type DriftReason = 'gaming' | 'scrolling' | 'lost_cool' | 'low_energy';
 
 export type ScheduledItemStatus =
   | 'now'
@@ -60,7 +64,6 @@ export interface HabitStep {
   id: string;
   label: string;
   durationMin?: number;
-  /** Optional weekdays (0=Sun..6=Sat) when this step applies */
   weekdays?: number[];
 }
 
@@ -70,9 +73,9 @@ export interface Habit {
   window: WindowId;
   /** Weekdays 0=Sun .. 6=Sat */
   cadence: number[];
-  /** Optional mode restriction (omitted = active in both holiday & college) */
+  /** Progressive unlock tier (1 = Day 1 starter, 2–5 = streak/XP unlocks) */
+  unlockLevel: UnlockLevel;
   modes?: ScheduleMode[];
-  /** Flexible habits roll forward silently when missed instead of expiring */
   flexible?: boolean;
   normalTarget: string;
   lowEnergyTarget: string;
@@ -85,7 +88,7 @@ export interface Habit {
   targetCount?: number;
   optional?: boolean;
   enabled?: boolean;
-  reminderTime?: string; // "HH:MM"
+  reminderTime?: string;
   badges?: HabitBadgeRule[];
 }
 
@@ -95,7 +98,6 @@ export interface HabitLogEntry {
   focusMinutes?: number;
   completedStepIds?: string[];
   skipped?: boolean;
-  /** Minutes from 00:00 until which this item is quietly snoozed today */
   snoozedUntilMinutes?: number;
   updatedAt?: string;
 }
@@ -104,23 +106,12 @@ export type DayLogs = Record<string, HabitLogEntry>;
 
 export type LogsByDate = Record<string, DayLogs>;
 
-export interface TaskSubtask {
+export interface ComebackEvent {
   id: string;
-  label: string;
-  done: boolean;
-}
-
-export interface TaskItem {
-  id: string;
-  title: string;
-  dateKey: string; // YYYY-MM-DD
-  startTime?: string; // "HH:MM"
-  durationMinutes: number;
-  priority: TaskPriority;
-  done: boolean;
-  notes?: string;
-  subtasks: TaskSubtask[];
-  createdAt: string;
+  dateKey: string;
+  reason: DriftReason;
+  timestamp: string;
+  xpAwarded: number;
 }
 
 export interface ScheduleSettings {
@@ -130,16 +121,17 @@ export interface ScheduleSettings {
   sleepTime: string;
   notificationsEnabled: boolean;
   modePref?: ScheduleModePref;
-  holidayStart?: string; // YYYY-MM-DD
-  holidayEnd?: string; // YYYY-MM-DD
+  holidayStart?: string;
+  holidayEnd?: string;
 }
 
 export interface HabitStoreState {
-  schemaVersion: 3;
+  schemaVersion: 4;
   habits: Habit[];
   logs: LogsByDate;
   schedule: ScheduleSettings;
-  tasks: TaskItem[];
+  comebacks: ComebackEvent[];
+  manualUnlockLevel: UnlockLevel;
   scheduleShiftsByDate: Record<string, number>;
 }
 
@@ -162,7 +154,7 @@ export interface WindowSlot {
 }
 
 export interface ScheduledItem {
-  kind: 'habit' | 'task';
+  kind: 'habit';
   key: string;
   windowId: WindowId;
   startMinutes: number;
@@ -173,8 +165,7 @@ export interface ScheduledItem {
   rangeLabel: string;
   state: ScheduledItemStatus;
   rolledOver?: boolean;
-  habit?: Habit;
-  task?: TaskItem;
+  habit: Habit;
 }
 
 export interface ScheduledTimeline {
@@ -202,7 +193,6 @@ export interface TomorrowBrief {
   firstHabitTitle: string | null;
   specialTags: string[];
   scheduledHabitsCount: number;
-  scheduledTasksCount: number;
 }
 
 export interface LiveFocusState {
@@ -214,36 +204,46 @@ export interface LiveFocusState {
   nextItem: ScheduledItem | null;
   minutesUntilNext: number;
   minutesRemaining: number;
-  /** Earlier unlogged items quietly tucked away (not shown on main screen) */
   quietEarlierItems: ScheduledItem[];
   completedItems: ScheduledItem[];
   allTodayItems: ScheduledItem[];
-  /** True during night wind-down (>= 9:00 PM) or when only night items remain */
   showNightSummary: boolean;
   tomorrowBrief: TomorrowBrief;
 }
 
-export interface MissedWindowInfo {
-  windowId: WindowId;
+export interface DailyRankReport {
+  dateKey: string;
+  rank: DailyRank;
+  percent: number;
   label: string;
-  rangeLabel: string;
-  pendingHabitIds: string[];
-  pendingCount: number;
+  doneCount: number;
+  lowCount: number;
+  skippedCount: number;
+  totalCount: number;
+  comebackCount: number;
 }
 
-export interface ActiveBlockStatus {
-  activeWindow: WindowId;
-  activeSlot: WindowSlot;
-  nextSlot: WindowSlot;
-  isPreWake: boolean;
-  isPastSleep: boolean;
-  remainingMinutes: number;
-  remainingLabel: string;
-  nextLabel: string;
-  dayProgress: number;
-  missedWindows: MissedWindowInfo[];
-  totalMissedPendingCount: number;
-  hasCatchUp: boolean;
+export interface ProgressionState {
+  level: UnlockLevel;
+  xp: number;
+  currentStreak: number;
+  bestStreak: number;
+  totalComebacks: number;
+  nextLevel: UnlockLevel | null;
+  nextStreakTarget: number;
+  nextXpTarget: number;
+  progressPercent: number;
+  nextUnlockTitles: string[];
+}
+
+export interface SevenDayRankPoint {
+  dateKey: string;
+  shortLabel: string;
+  dayNumber: number;
+  rank: DailyRank;
+  percent: number;
+  isToday: boolean;
+  hasLogs: boolean;
 }
 
 export interface DayCompletionStats {
@@ -255,71 +255,8 @@ export interface DayCompletionStats {
   percent: number;
 }
 
-export interface HeatmapCell {
-  dateKey: string;
-  weekday: number;
-  percent: number;
-  score: number;
-  total: number;
-  level: 0 | 1 | 2 | 3;
-}
-
-export interface AlignedHeatmapCell extends HeatmapCell {
-  rowIndex: number;
-  colIndex: number;
-  isFuture: boolean;
-}
-
-export interface MonthLabelPos {
-  colIndex: number;
-  label: string;
-}
-
-export interface AlignedHeatmapData {
-  columns: AlignedHeatmapCell[][];
-  monthLabels: MonthLabelPos[];
-  cells: AlignedHeatmapCell[];
-}
-
-export interface WindowAdherence {
-  windowId: WindowId;
-  label: string;
-  completedScore: number;
-  doneCount: number;
-  lowCount: number;
-  scheduledCount: number;
-  percent: number;
-}
-
-export interface HabitStatsSummary {
-  habit: Habit;
-  streak: number;
-  completed30d: number;
-  done30d: number;
-  low30d: number;
-  scheduled30d: number;
-  percent30d: number;
-  focusMinutes30d?: number;
-}
-
-export interface DetailedStatsReport {
-  currentStreak: number;
-  bestStreak: number;
-  totalCompletions: number;
-  activeDays: number;
-  todayPercent: number;
-  weekPercent: number;
-  prevWeekPercent: number;
-  weekDelta: number;
-  monthPercent: number;
-  windowAdherence: WindowAdherence[];
-  habitBreakdown: HabitStatsSummary[];
-  heatmap: AlignedHeatmapData;
-}
-
 export interface FocusSession {
   habitId: string | null;
-  taskId: string | null;
   title: string;
   subtitle: string;
   activeStepLabel?: string;
@@ -329,36 +266,4 @@ export interface FocusSession {
   endAtMs: number | null;
   elapsedSeconds: number;
   isExpanded: boolean;
-}
-
-export interface WeekStripDay {
-  dateKey: string;
-  shortLabel: string;
-  dayNumber: number;
-  percent: number;
-  isToday: boolean;
-  isSelected: boolean;
-  isFuture: boolean;
-  hasActivity: boolean;
-}
-
-export interface WeekBarPoint {
-  dateKey: string;
-  label: string;
-  percent: number;
-  doneCount: number;
-  lowCount: number;
-  scheduledCount: number;
-  isToday: boolean;
-  isFuture: boolean;
-}
-
-export interface OutcomeSplit30d {
-  done: number;
-  low: number;
-  missed: number;
-  total: number;
-  donePct: number;
-  lowPct: number;
-  missedPct: number;
 }

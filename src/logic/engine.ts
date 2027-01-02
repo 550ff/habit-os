@@ -4,7 +4,6 @@ import type {
   LogsByDate,
   ScheduledItem,
   ScheduleSettings,
-  TaskItem,
   TomorrowBrief,
 } from '../types';
 import {
@@ -22,78 +21,47 @@ import {
   resolveScheduleMode,
 } from './schedule';
 
-export type AtmosphereId = 'dawn' | 'day' | 'dusk' | 'night';
-
-const GROUNDING_LINES = [
-  'Water first, sunlight second, breath third — phone comes last.',
-  'Consistency at 70% beats perfection for two days.',
-  'Do only what sits in front of you right now. Nothing else.',
-  'A calm morning protects the entire rest of the day.',
-  'Movement clears the fog faster than thinking ever will.',
-  'Keep meals screen-free; your mind needs quiet spaces.',
-  'Sleep is tomorrow’s sharpest focus — protect lights out.',
-];
-
-export function getAtmosphereForHour(hour: number): AtmosphereId {
-  const h = ((Math.floor(hour) % 24) + 24) % 24;
-  if (h >= 5 && h < 10) return 'dawn';
-  if (h >= 10 && h < 16) return 'day';
-  if (h >= 16 && h < 21) return 'dusk';
-  return 'night';
-}
-
-export function getDailyGroundingLine(dateKey: string): string {
-  let hash = 0;
-  for (let i = 0; i < dateKey.length; i++) {
-    hash = (hash * 31 + dateKey.charCodeAt(i)) % 10007;
-  }
-  return GROUNDING_LINES[Math.abs(hash) % GROUNDING_LINES.length];
-}
-
 function getGreetingForHour(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Good Morning';
-  if (hour >= 12 && hour < 17) return 'Good Afternoon';
-  if (hour >= 17 && hour < 21) return 'Good Evening';
+  if (hour >= 5 && hour < 12) return 'Morning';
+  if (hour >= 12 && hour < 17) return 'Afternoon';
+  if (hour >= 17 && hour < 21) return 'Evening';
   return 'Tonight';
 }
 
 export function buildTomorrowBrief(
-  habits: Habit[],
-  tasks: TaskItem[],
+  unlockedHabits: Habit[],
   schedule: ScheduleSettings,
   todayKey: string,
 ): TomorrowBrief {
   const tomorrowKey = shiftDateKey(todayKey, 1);
   const mode = resolveScheduleMode(schedule, tomorrowKey);
-  const tomorrowHabits = getHabitsForDate(habits, tomorrowKey, mode);
-  const tomorrowTasks = tasks.filter((t) => !t.done && t.dateKey === tomorrowKey);
+  const tomorrowHabits = getHabitsForDate(unlockedHabits, tomorrowKey, mode);
 
   const tagSet = new Set<string>();
   for (const h of tomorrowHabits) {
-    if (h.id === 'home_workout') tagSet.add('HOME WORKOUT');
+    if (h.id === 'home_workout') tagSet.add('WORKOUT');
     for (const badge of getContextualBadges(h, tomorrowKey)) {
       tagSet.add(badge);
     }
-  }
-  if (tomorrowTasks.length > 0) {
-    tagSet.add(`${tomorrowTasks.length} TASK${tomorrowTasks.length > 1 ? 'S' : ''}`);
   }
 
   return {
     dateKey: tomorrowKey,
     friendlyDate: formatFriendlyDate(tomorrowKey),
     mode,
-    wakeLabel: formatClock12(parseTimeToMinutes(schedule.wakeTime, 420)),
+    wakeLabel: formatClock12(parseTimeToMinutes(schedule.wakeTime, 450)),
     firstHabitTitle: tomorrowHabits[0]?.title ?? null,
     specialTags: [...tagSet],
     scheduledHabitsCount: tomorrowHabits.length,
-    scheduledTasksCount: tomorrowTasks.length,
   };
 }
 
+/**
+ * Single-Focus Engine operating ONLY on currently unlocked habits.
+ * Surfaces strictly ONE primary focus card + ONE quiet Next line.
+ */
 export function computeLiveFocusState(
-  habits: Habit[],
-  tasks: TaskItem[],
+  unlockedHabits: Habit[],
   logs: LogsByDate,
   schedule: ScheduleSettings,
   now: Date,
@@ -103,8 +71,7 @@ export function computeLiveFocusState(
   const mode = resolveScheduleMode(schedule, todayKey);
   const holidayInfo = getHolidayCountdown(schedule, todayKey);
   const timeline = resolveScheduledTimeline(
-    habits,
-    tasks,
+    unlockedHabits,
     logs,
     schedule,
     todayKey,
@@ -125,19 +92,8 @@ export function computeLiveFocusState(
   const quietEarlierItems: ScheduledItem[] = [];
 
   for (const item of timeline.overdueItems) {
-    if (item.kind === 'task' && item.task && !item.task.done) {
+    if (item.habit.flexible && !item.habit.optional && evalMin < 21 * 60 + 30) {
       rolloverCandidates.push({ ...item, rolledOver: true });
-    } else if (
-      item.kind === 'habit' &&
-      item.habit &&
-      item.habit.flexible &&
-      !item.habit.optional
-    ) {
-      if (evalMin < 21 * 60 + 30) {
-        rolloverCandidates.push({ ...item, rolledOver: true });
-      } else {
-        quietEarlierItems.push(item);
-      }
     } else {
       quietEarlierItems.push(item);
     }
@@ -203,6 +159,6 @@ export function computeLiveFocusState(
     completedItems,
     allTodayItems: timeline.items,
     showNightSummary,
-    tomorrowBrief: buildTomorrowBrief(habits, tasks, schedule, todayKey),
+    tomorrowBrief: buildTomorrowBrief(unlockedHabits, schedule, todayKey),
   };
 }

@@ -4,7 +4,7 @@ import {
   formatMinutesToHHMM,
   parseTimeToMinutes,
 } from '../logic/schedule';
-import type { Habit, HapticStyle, ScheduleSettings, TaskItem } from '../types';
+import type { Habit, HapticStyle, ScheduleSettings } from '../types';
 
 const CHANNEL_ID = 'habitos_reminders';
 
@@ -73,23 +73,21 @@ export interface PlannedReminder {
 
 function getCapacitor(): CapacitorGlobal | null {
   if (typeof window === 'undefined') return null;
-  const cap = (window as WindowWithCapacitor).Capacitor;
-  return cap ?? null;
+  return (window as WindowWithCapacitor).Capacitor ?? null;
 }
 
 export function isNativeCapacitor(): boolean {
-  const cap = getCapacitor();
-  return Boolean(cap?.isNativePlatform?.());
+  return Boolean(getCapacitor()?.isNativePlatform?.());
 }
 
 export function syncStatusBarDark(): void {
   const bar = getCapacitor()?.Plugins?.StatusBar;
   if (!bar) return;
   try {
-    void bar.setBackgroundColor?.({ color: '#050507' });
+    void bar.setBackgroundColor?.({ color: '#000000' });
     void bar.setStyle?.({ style: 'DARK' });
   } catch {
-    // Safe no-op outside native StatusBar plugin.
+    // Safe no-op.
   }
 }
 
@@ -115,52 +113,40 @@ export function triggerHaptic(style: HapticStyle): void {
 
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      if (style === 'success') navigator.vibrate([10, 30, 14]);
+      if (style === 'success') navigator.vibrate([10, 28, 14]);
       else if (style === 'medium') navigator.vibrate(14);
       else navigator.vibrate(7);
     }
   } catch {
-    // Safe no-op in unsupported browsers.
+    // Safe no-op.
   }
 }
 
-/**
- * Builds exact, calm Android local notification reminders for every active habit
- * at its real scheduled clock time (or custom reminder override) + timed tasks.
- */
+/** Schedules exact calm local reminders ONLY for currently unlocked habits. */
 export function buildReminderPlan(
-  habits: Habit[],
+  unlockedHabits: Habit[],
   schedule: ScheduleSettings,
-  tasks: TaskItem[] = [],
   referenceDate: Date = new Date(),
 ): PlannedReminder[] {
   if (!schedule.notificationsEnabled) return [];
 
   const todayKey = toLocalDateKey(referenceDate);
-  const timeline = computeScheduledTimeline(
-    habits,
-    [],
-    schedule,
-    todayKey,
-    referenceDate,
-    0,
-  );
+  const timeline = computeScheduledTimeline(unlockedHabits, schedule, todayKey, 0);
 
   const reminders: PlannedReminder[] = [];
-  const seenKeys = new Set<string>();
+  const seen = new Set<string>();
   let nextId = 1001;
 
   for (const item of timeline.items) {
-    if (item.kind !== 'habit' || !item.habit) continue;
     const habit = item.habit;
     const targetMins = habit.reminderTime
       ? parseTimeToMinutes(habit.reminderTime, item.startMinutes)
       : item.startMinutes;
     const norm = ((targetMins % 1440) + 1440) % 1440;
     const hhmm = formatMinutesToHHMM(norm);
-    const dedupeKey = `h:${habit.id}:${hhmm}`;
-    if (seenKeys.has(dedupeKey)) continue;
-    seenKeys.add(dedupeKey);
+    const key = `${habit.id}:${hhmm}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     reminders.push({
       id: nextId++,
@@ -168,21 +154,6 @@ export function buildReminderPlan(
       body: habit.shortHint ?? habit.normalTarget,
       hour: Math.floor(norm / 60),
       minute: norm % 60,
-      hhmm,
-    });
-  }
-
-  for (const task of tasks) {
-    if (task.done || !task.startTime) continue;
-    const mins = parseTimeToMinutes(task.startTime, -1);
-    if (mins < 0) continue;
-    const hhmm = formatMinutesToHHMM(mins);
-    reminders.push({
-      id: nextId++,
-      title: `Task · ${task.title}`,
-      body: `${task.durationMinutes}m scheduled at ${hhmm}.`,
-      hour: Math.floor(mins / 60),
-      minute: mins % 60,
       hhmm,
     });
   }
@@ -195,20 +166,19 @@ async function ensureReminderChannel(plugin: CapacitorLocalNotificationsPlugin):
   try {
     await plugin.createChannel({
       id: CHANNEL_ID,
-      name: 'Habit OS Reminders',
-      description: 'Calm daily reminders for your lifestyle routine & tasks',
+      name: 'Habit OS',
+      description: 'Calm single-focus reminders',
       importance: 4,
       vibration: true,
     });
   } catch {
-    // Ignore channel creation error on non-Android platforms.
+    // Ignore on non-Android platforms.
   }
 }
 
 export async function syncDailyReminders(
-  habits: Habit[],
+  unlockedHabits: Habit[],
   schedule: ScheduleSettings,
-  tasks: TaskItem[] = [],
 ): Promise<{ synced: number; mode: 'native' | 'web-noop' | 'disabled' }> {
   const plugin = getCapacitor()?.Plugins?.LocalNotifications;
 
@@ -222,24 +192,19 @@ export async function syncDailyReminders(
           });
         }
       } catch {
-        // Ignore native cancellation failures.
+        // Ignore.
       }
     }
     return { synced: 0, mode: 'disabled' };
   }
 
-  const plan = buildReminderPlan(habits, schedule, tasks);
-
-  if (!plugin?.schedule) {
-    return { synced: 0, mode: 'web-noop' };
-  }
+  const plan = buildReminderPlan(unlockedHabits, schedule);
+  if (!plugin?.schedule) return { synced: 0, mode: 'web-noop' };
 
   try {
     if (plugin.requestPermissions) {
       const perm = await plugin.requestPermissions();
-      if (perm.display !== 'granted') {
-        return { synced: 0, mode: 'disabled' };
-      }
+      if (perm.display !== 'granted') return { synced: 0, mode: 'disabled' };
     }
 
     await ensureReminderChannel(plugin);
@@ -282,9 +247,7 @@ export async function sendTestNotification(): Promise<{
     try {
       if (plugin.requestPermissions) {
         const perm = await plugin.requestPermissions();
-        if (perm.display !== 'granted') {
-          return { ok: false, mode: 'denied' };
-        }
+        if (perm.display !== 'granted') return { ok: false, mode: 'denied' };
       }
       await ensureReminderChannel(plugin);
       await plugin.schedule({
@@ -292,12 +255,9 @@ export async function sendTestNotification(): Promise<{
           {
             id: 9999,
             title: 'Habit OS Ready',
-            body: 'Your daily lifestyle reminders are active.',
+            body: 'Your calm daily reminders are live.',
             channelId: CHANNEL_ID,
-            schedule: {
-              at: new Date(Date.now() + 2000),
-              allowWhileIdle: true,
-            },
+            schedule: { at: new Date(Date.now() + 2000), allowWhileIdle: true },
           },
         ],
       });
@@ -314,9 +274,7 @@ export async function sendTestNotification(): Promise<{
           ? 'granted'
           : await Notification.requestPermission();
       if (perm !== 'granted') return { ok: false, mode: 'denied' };
-      new Notification('Habit OS Ready', {
-        body: 'Preview alerts enabled in browser.',
-      });
+      new Notification('Habit OS Ready', { body: 'Browser alerts active.' });
       return { ok: true, mode: 'web' };
     } catch {
       return { ok: false, mode: 'unsupported' };

@@ -8,7 +8,9 @@ import {
   sanitizeSchedule,
 } from '../logic/schedule';
 import type {
+  ComebackEvent,
   CompletionStatus,
+  DriftReason,
   Habit,
   HabitBadgeRule,
   HabitIconId,
@@ -17,14 +19,13 @@ import type {
   HabitStoreState,
   LogsByDate,
   ScheduleMode,
-  TaskItem,
-  TaskPriority,
-  TaskSubtask,
+  UnlockLevel,
   WindowId,
 } from '../types';
 
-export const SCHEMA_VERSION = 3 as const;
-export const STORAGE_KEY = 'habit-os:v3';
+export const SCHEMA_VERSION = 4 as const;
+export const STORAGE_KEY = 'habit-os:v4';
+export const LEGACY_STORAGE_KEY_V3 = 'habit-os:v3';
 export const LEGACY_STORAGE_KEY_V2 = 'habit-os:v2';
 export const LEGACY_STORAGE_KEY_V1 = 'habit-os:v1';
 
@@ -62,8 +63,43 @@ const VALID_ICONS = new Set<HabitIconId>([
 ]);
 
 const VALID_MODES = new Set<ScheduleMode>(['holiday', 'college']);
-const VALID_PRIORITIES = new Set<TaskPriority>(['high', 'normal', 'low']);
 const VALID_STATUSES = new Set<CompletionStatus>(['none', 'low', 'done']);
+const VALID_DRIFT = new Set<DriftReason>([
+  'gaming',
+  'scrolling',
+  'lost_cool',
+  'low_energy',
+]);
+
+const KNOWN_LEGACY_SEED_IDS = new Set([
+  'wake_water',
+  'make_bed',
+  'am_brush',
+  'am_oats',
+  'am_groom',
+  'am_prep',
+  'am_sunlight_walk',
+  'holiday_deep_study',
+  'hydration',
+  'midday_lunch',
+  'college_notes',
+  'afternoon_break',
+  'holiday_build',
+  'college_reset',
+  'home_workout',
+  'afternoon_walk',
+  'post_workout_fuel',
+  'plan_evening',
+  'core_study',
+  'dinner_break',
+  'family_dinner',
+  'market_check',
+  'bounded_gaming',
+  'desk_reset',
+  'pm_skincare',
+  'pillow_phone',
+  'sleep_target',
+]);
 
 const DEFAULT_HABIT_BY_ID = new Map(DEFAULT_HABITS.map((h) => [h.id, h]));
 
@@ -73,13 +109,19 @@ export function createDefaultState(): HabitStoreState {
     habits: cloneDefaultHabits(),
     logs: {},
     schedule: cloneDefaultSchedule(),
-    tasks: [],
+    comebacks: [],
+    manualUnlockLevel: 1,
     scheduleShiftsByDate: {},
   };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clampUnlockLevel(val: unknown): UnlockLevel {
+  if (val === 1 || val === 2 || val === 3 || val === 4 || val === 5) return val;
+  return 1;
 }
 
 function sanitizeWeekdays(value: unknown): number[] | null {
@@ -148,7 +190,7 @@ function sanitizeSteps(value: unknown): HabitStep[] | undefined {
   return steps.length > 0 ? steps : undefined;
 }
 
-function sanitizeHabit(raw: unknown, enrichMissingDefaults: boolean): Habit | null {
+function sanitizeHabit(raw: unknown): Habit | null {
   if (!isPlainObject(raw)) return null;
   if (typeof raw.id !== 'string' || !raw.id.trim()) return null;
   if (typeof raw.title !== 'string' || !raw.title.trim()) return null;
@@ -163,72 +205,48 @@ function sanitizeHabit(raw: unknown, enrichMissingDefaults: boolean): Habit | nu
   if (!cadence) return null;
 
   const id = raw.id.trim();
-  const seed = enrichMissingDefaults ? DEFAULT_HABIT_BY_ID.get(id) : undefined;
-
-  const normalTarget =
-    typeof raw.normalTarget === 'string' && raw.normalTarget.trim()
-      ? raw.normalTarget.trim()
-      : 'Complete target';
-
-  const lowEnergyTarget =
-    typeof raw.lowEnergyTarget === 'string' && raw.lowEnergyTarget.trim()
-      ? raw.lowEnergyTarget.trim()
-      : 'Minimum viable effort';
+  const seed = DEFAULT_HABIT_BY_ID.get(id);
 
   const habit: Habit = {
     id,
     title: raw.title.trim(),
     window: raw.window as WindowId,
     cadence,
-    normalTarget,
-    lowEnergyTarget,
+    unlockLevel:
+      raw.unlockLevel !== undefined
+        ? clampUnlockLevel(raw.unlockLevel)
+        : (seed?.unlockLevel ?? 1),
+    normalTarget:
+      typeof raw.normalTarget === 'string' && raw.normalTarget.trim()
+        ? raw.normalTarget.trim()
+        : 'Complete target',
+    lowEnergyTarget:
+      typeof raw.lowEnergyTarget === 'string' && raw.lowEnergyTarget.trim()
+        ? raw.lowEnergyTarget.trim()
+        : 'Minimum viable effort',
   };
 
   const modes = sanitizeModes(raw.modes);
   if (modes) habit.modes = modes;
-  else if (seed?.modes) habit.modes = [...seed.modes];
-
   if (raw.flexible === true) habit.flexible = true;
-  else if (seed?.flexible) habit.flexible = true;
-
   if (typeof raw.shortHint === 'string' && raw.shortHint.trim()) {
     habit.shortHint = raw.shortHint.trim().slice(0, 48);
-  } else if (seed?.shortHint) {
-    habit.shortHint = seed.shortHint;
   }
-
   if (typeof raw.icon === 'string' && VALID_ICONS.has(raw.icon as HabitIconId)) {
     habit.icon = raw.icon as HabitIconId;
-  } else if (seed?.icon) {
-    habit.icon = seed.icon;
   }
-
   if (
     typeof raw.durationMinutes === 'number' &&
     Number.isFinite(raw.durationMinutes) &&
     raw.durationMinutes > 0
   ) {
     habit.durationMinutes = Math.min(300, Math.round(raw.durationMinutes));
-  } else if (seed?.durationMinutes) {
-    habit.durationMinutes = seed.durationMinutes;
   }
-
   if (typeof raw.scheduledTime === 'string' && isValidTimeString(raw.scheduledTime)) {
     habit.scheduledTime = formatMinutesToHHMM(parseTimeToMinutes(raw.scheduledTime));
-  } else if (seed?.scheduledTime) {
-    habit.scheduledTime = seed.scheduledTime;
   }
-
   const steps = sanitizeSteps(raw.steps);
-  if (steps) {
-    habit.steps = steps;
-  } else if (seed?.steps) {
-    habit.steps = seed.steps.map((s) => ({
-      ...s,
-      ...(s.weekdays ? { weekdays: [...s.weekdays] } : {}),
-    }));
-  }
-
+  if (steps) habit.steps = steps;
   if (
     typeof raw.timerMinutes === 'number' &&
     Number.isFinite(raw.timerMinutes) &&
@@ -236,7 +254,6 @@ function sanitizeHabit(raw: unknown, enrichMissingDefaults: boolean): Habit | nu
   ) {
     habit.timerMinutes = Math.min(240, Math.round(raw.timerMinutes));
   }
-
   if (
     typeof raw.targetCount === 'number' &&
     Number.isFinite(raw.targetCount) &&
@@ -244,14 +261,11 @@ function sanitizeHabit(raw: unknown, enrichMissingDefaults: boolean): Habit | nu
   ) {
     habit.targetCount = Math.min(50, Math.round(raw.targetCount));
   }
-
   if (raw.optional === true) habit.optional = true;
   if (raw.enabled === false) habit.enabled = false;
-
   if (typeof raw.reminderTime === 'string' && isValidTimeString(raw.reminderTime)) {
     habit.reminderTime = formatMinutesToHHMM(parseTimeToMinutes(raw.reminderTime));
   }
-
   const badges = sanitizeBadges(raw.badges);
   if (badges) habit.badges = badges;
 
@@ -325,68 +339,29 @@ function sanitizeLogs(rawLogs: unknown): LogsByDate | null {
   return cleanLogs;
 }
 
-function sanitizeTasks(rawTasks: unknown): TaskItem[] {
-  if (!Array.isArray(rawTasks)) return [];
-  const tasks: TaskItem[] = [];
-  const seen = new Set<string>();
-
-  for (const item of rawTasks) {
+function sanitizeComebacks(raw: unknown): ComebackEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ComebackEvent[] = [];
+  for (const item of raw) {
     if (!isPlainObject(item)) continue;
     if (typeof item.id !== 'string' || !item.id.trim()) continue;
-    if (typeof item.title !== 'string' || !item.title.trim()) continue;
     if (typeof item.dateKey !== 'string' || !isValidDateKey(item.dateKey)) continue;
-    const id = item.id.trim();
-    if (seen.has(id)) continue;
-    seen.add(id);
-
-    const priority: TaskPriority =
-      typeof item.priority === 'string' && VALID_PRIORITIES.has(item.priority as TaskPriority)
-        ? (item.priority as TaskPriority)
-        : 'normal';
-
-    const subtasks: TaskSubtask[] = [];
-    if (Array.isArray(item.subtasks)) {
-      for (const st of item.subtasks) {
-        if (!isPlainObject(st)) continue;
-        if (typeof st.id !== 'string' || !st.id.trim()) continue;
-        if (typeof st.label !== 'string' || !st.label.trim()) continue;
-        subtasks.push({
-          id: st.id.trim().slice(0, 40),
-          label: st.label.trim().slice(0, 140),
-          done: st.done === true,
-        });
-      }
-    }
-
-    const durationMinutes =
-      typeof item.durationMinutes === 'number' &&
-      Number.isFinite(item.durationMinutes) &&
-      item.durationMinutes > 0
-        ? Math.min(240, Math.round(item.durationMinutes))
-        : 20;
-
-    tasks.push({
-      id,
-      title: item.title.trim().slice(0, 120),
+    if (typeof item.reason !== 'string' || !VALID_DRIFT.has(item.reason as DriftReason)) continue;
+    out.push({
+      id: item.id.trim(),
       dateKey: item.dateKey,
-      ...(typeof item.startTime === 'string' && isValidTimeString(item.startTime)
-        ? { startTime: formatMinutesToHHMM(parseTimeToMinutes(item.startTime)) }
-        : {}),
-      durationMinutes,
-      priority,
-      done: item.done === true,
-      ...(typeof item.notes === 'string' && item.notes.trim()
-        ? { notes: item.notes.trim().slice(0, 300) }
-        : {}),
-      subtasks,
-      createdAt:
-        typeof item.createdAt === 'string' && item.createdAt.trim()
-          ? item.createdAt
+      reason: item.reason as DriftReason,
+      timestamp:
+        typeof item.timestamp === 'string' && item.timestamp.trim()
+          ? item.timestamp
           : new Date().toISOString(),
+      xpAwarded:
+        typeof item.xpAwarded === 'number' && Number.isFinite(item.xpAwarded)
+          ? Math.max(0, Math.min(200, Math.round(item.xpAwarded)))
+          : 25,
     });
   }
-
-  return tasks;
+  return out;
 }
 
 function sanitizeShifts(raw: unknown): Record<string, number> {
@@ -404,16 +379,21 @@ export type ValidationResult =
   | { ok: true; state: HabitStoreState; migratedFrom?: number }
   | { ok: false; error: string };
 
+/**
+ * Validates v4 payloads directly and cleanly upgrades legacy v1/v2/v3 saves:
+ * preserves all logs, schedule, and custom user habits while installing the
+ * clean 4-habit Level 1 progressive starter ladder automatically.
+ */
 export function validateAndNormalizeState(raw: unknown): ValidationResult {
   if (!isPlainObject(raw)) {
     return { ok: false, error: 'Backup must be a JSON object.' };
   }
 
   const version = raw.schemaVersion;
-  if (version !== 1 && version !== 2 && version !== SCHEMA_VERSION) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== SCHEMA_VERSION) {
     return {
       ok: false,
-      error: `Unsupported schemaVersion (${String(version)}). Expected 1, 2, or ${SCHEMA_VERSION}.`,
+      error: `Unsupported schemaVersion (${String(version)}).`,
     };
   }
 
@@ -421,34 +401,43 @@ export function validateAndNormalizeState(raw: unknown): ValidationResult {
     return { ok: false, error: 'Backup must contain at least one habit.' };
   }
 
-  const isLegacy = version === 1 || version === 2;
-  const seenIds = new Set<string>();
-  const habits: Habit[] = [];
-  for (const item of raw.habits) {
-    const habit = sanitizeHabit(item, isLegacy);
-    if (!habit) {
-      return { ok: false, error: 'Backup contains an invalid habit entry.' };
-    }
-    if (seenIds.has(habit.id)) {
-      return { ok: false, error: `Duplicate habit id: ${habit.id}.` };
-    }
-    seenIds.add(habit.id);
-    habits.push(habit);
-  }
-
   const logs = sanitizeLogs(raw.logs ?? {});
   if (!logs) {
-    return {
-      ok: false,
-      error: 'Backup logs must be an object keyed by YYYY-MM-DD.',
-    };
+    return { ok: false, error: 'Backup logs must be an object keyed by YYYY-MM-DD.' };
+  }
+
+  const isLegacy = version === 1 || version === 2 || version === 3;
+  let habits: Habit[] = [];
+
+  if (isLegacy) {
+    // Start with the lean v7 progressive ladder + append any custom habits user added
+    habits = cloneDefaultHabits();
+    const seen = new Set(habits.map((h) => h.id));
+    for (const item of raw.habits) {
+      const parsed = sanitizeHabit(item);
+      if (!parsed) continue;
+      if (!KNOWN_LEGACY_SEED_IDS.has(parsed.id) && !seen.has(parsed.id)) {
+        seen.add(parsed.id);
+        habits.push({ ...parsed, unlockLevel: 1 });
+      }
+    }
+  } else {
+    const seen = new Set<string>();
+    for (const item of raw.habits) {
+      const parsed = sanitizeHabit(item);
+      if (!parsed) {
+        return { ok: false, error: 'Backup contains an invalid habit entry.' };
+      }
+      if (seen.has(parsed.id)) {
+        return { ok: false, error: `Duplicate habit id: ${parsed.id}.` };
+      }
+      seen.add(parsed.id);
+      habits.push(parsed);
+    }
   }
 
   const schedule =
     version === 1 ? cloneDefaultSchedule() : sanitizeSchedule(raw.schedule);
-  const tasks = version === 3 ? sanitizeTasks(raw.tasks) : [];
-  const scheduleShiftsByDate =
-    version === 3 ? sanitizeShifts(raw.scheduleShiftsByDate) : {};
 
   return {
     ok: true,
@@ -457,8 +446,11 @@ export function validateAndNormalizeState(raw: unknown): ValidationResult {
       habits,
       logs,
       schedule,
-      tasks,
-      scheduleShiftsByDate,
+      comebacks: version === 4 ? sanitizeComebacks(raw.comebacks) : [],
+      manualUnlockLevel:
+        version === 4 ? clampUnlockLevel(raw.manualUnlockLevel) : 1,
+      scheduleShiftsByDate:
+        version >= 3 ? sanitizeShifts(raw.scheduleShiftsByDate) : {},
     },
     ...(isLegacy ? { migratedFrom: version } : {}),
   };
@@ -471,7 +463,8 @@ export function exportStateToJson(state: HabitStoreState): string {
       habits: state.habits,
       logs: state.logs,
       schedule: sanitizeSchedule(state.schedule),
-      tasks: state.tasks,
+      comebacks: state.comebacks,
+      manualUnlockLevel: state.manualUnlockLevel,
       scheduleShiftsByDate: sanitizeShifts(state.scheduleShiftsByDate),
     },
     null,
@@ -494,30 +487,20 @@ export function loadState(): HabitStoreState {
     if (typeof window === 'undefined' || !window.localStorage) {
       return createDefaultState();
     }
-    const rawV3 = window.localStorage.getItem(STORAGE_KEY);
-    if (rawV3) {
-      const result = importStateFromJson(rawV3);
-      if (result.ok) return result.state;
-    }
-
-    const rawV2 = window.localStorage.getItem(LEGACY_STORAGE_KEY_V2);
-    if (rawV2) {
-      const migrated = importStateFromJson(rawV2);
-      if (migrated.ok) {
-        saveState(migrated.state);
-        return migrated.state;
+    for (const key of [
+      STORAGE_KEY,
+      LEGACY_STORAGE_KEY_V3,
+      LEGACY_STORAGE_KEY_V2,
+      LEGACY_STORAGE_KEY_V1,
+    ]) {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const result = importStateFromJson(raw);
+      if (result.ok) {
+        if (key !== STORAGE_KEY) saveState(result.state);
+        return result.state;
       }
     }
-
-    const rawV1 = window.localStorage.getItem(LEGACY_STORAGE_KEY_V1);
-    if (rawV1) {
-      const migrated = importStateFromJson(rawV1);
-      if (migrated.ok) {
-        saveState(migrated.state);
-        return migrated.state;
-      }
-    }
-
     return createDefaultState();
   } catch {
     return createDefaultState();
@@ -540,10 +523,11 @@ export function clearState(): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY_V3);
       window.localStorage.removeItem(LEGACY_STORAGE_KEY_V2);
       window.localStorage.removeItem(LEGACY_STORAGE_KEY_V1);
     }
   } catch {
-    // Ignore storage access errors in restricted environments.
+    // Ignore storage access errors.
   }
 }
